@@ -1,0 +1,58 @@
+# Local deployment: PostgreSQL + API + web UI.
+#   cp .env.example .env   (then set the secrets)
+#   docker compose up --build
+# Web UI: http://localhost:8080   Swagger: http://localhost:8080/swagger
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: medhaplus
+      POSTGRES_USER: medhaplus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U medhaplus -d medhaplus"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: Host=db;Port=5432;Database=medhaplus;Username=medhaplus;Password=${POSTGRES_PASSWORD};Gss Encryption Mode=Disable
+      Security__EncryptionKey: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env}
+      Security__HashingKey: ${HASHING_KEY:?set HASHING_KEY in .env}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
+      Seed__AdminEmail: ${ADMIN_EMAIL:-admin@medhaplus.local}
+      Seed__AdminPassword: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      Seed__SampleData: ${SAMPLE_DATA:-true}
+      Messaging__DefaultProvider: ${DEFAULT_PROVIDER:-deeplink}
+      Messaging__DefaultCountry: ${DEFAULT_COUNTRY:-IN}
+      Messaging__PublicBaseUrl: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      Cors__Origins__0: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      WhatsApp__Meta__AccessToken: ${META_ACCESS_TOKEN:-}
+      WhatsApp__Meta__PhoneNumberId: ${META_PHONE_NUMBER_ID:-}
+      WhatsApp__Meta__AppSecret: ${META_APP_SECRET:-}
+      WhatsApp__Meta__VerifyToken: ${META_VERIFY_TOKEN:-}
+      WhatsApp__Meta__ApiVersion: ${META_API_VERSION:-v23.0}
+    volumes:
+      - app-data:/data
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  app-data:

@@ -1,0 +1,17 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+TestResults/
+backend/src/MedhaPlus.Api/data/
+
+# Node
+node_modules/
+frontend/dist/
+*.log
+
+# Local secrets
+.env
+.env.*
+!.env.example

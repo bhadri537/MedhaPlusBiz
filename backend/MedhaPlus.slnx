@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MedhaPlus.Api/MedhaPlus.Api.csproj" />
+    <Project Path="src/MedhaPlus.Core/MedhaPlus.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MedhaPlus.Tests/MedhaPlus.Tests.csproj" />
+  </Folder>
+</Solution>
