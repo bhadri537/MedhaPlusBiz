@@ -43,6 +43,9 @@ services:
       WhatsApp__Meta__ApiVersion: ${META_API_VERSION:-v23.0}
     volumes:
       - app-data:/data
+    networks:
+      default:
+        aliases: [medhaplus-whatsapp-api]
     restart: unless-stopped
 
   web:
