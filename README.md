@@ -101,6 +101,16 @@ New migration: `dotnet ef migrations add <Name> -p src/MedhaPlus.Core -s src/Med
 3. In the Meta app's WhatsApp → Configuration, set the callback URL to `https://<your-host>/api/whatsapp/webhook` with your verify token and subscribe to `messages` (and the `group_*` fields if you use groups). Incoming calls are verified with `X-Hub-Signature-256`.
 4. `PUBLIC_BASE_URL` must be publicly reachable so Meta can download uploaded attachments from `/media/...`.
 
+### Hosting on a server where Caddy already handles HTTPS
+
+`deploy/server-setup.sh` puts the app on its own HTTPS subdomain, next to another app whose Caddy container serves ports 80 and 443. Point the subdomain's DNS at the server, then run:
+
+```bash
+sudo bash deploy/server-setup.sh whatsapp.example.com
+```
+
+It asks for the Meta app secret, generates all other secrets into `.env`, adds one site to the existing Caddyfile, checks the webhook and prints the callback URL and verify token for Meta. If the other app's deployment replaces its Caddyfile, run the script again or add the site to that app's own copy.
+
 ## REST API
 
 Interactive documentation is at `/swagger`. All endpoints are under `/api` and accept either:
