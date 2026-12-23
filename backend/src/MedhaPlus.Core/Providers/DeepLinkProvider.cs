@@ -20,7 +20,9 @@ public class DeepLinkProvider : IWhatsAppProvider
     {
         var digits = new string(phoneE164.Where(char.IsDigit).ToArray());
         // wa.me cannot carry attachments; include the media link in the text so the recipient can open it.
-        var body = string.IsNullOrWhiteSpace(mediaUrl) ? text : $"{text}\n{mediaUrl}";
+        // A picture on this computer's own address can't be opened by anyone else. The user pastes it into WhatsApp instead.
+        var localPicture = Uri.TryCreate(mediaUrl, UriKind.Absolute, out var uri) && uri.IsLoopback && MetaCloudApiProvider.MediaKind(null, mediaUrl) == "image";
+        var body = string.IsNullOrWhiteSpace(mediaUrl) || localPicture ? text : $"{text}\n{mediaUrl}".TrimStart();
         return $"https://wa.me/{digits}?text={Uri.EscapeDataString(body)}";
     }
 }

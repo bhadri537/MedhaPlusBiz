@@ -1,6 +1,6 @@
 import { EditorContent, useEditor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { useState, type CSSProperties } from 'react'
+import { useRef, useState, type CSSProperties } from 'react'
 import EmojiPicker from './EmojiPicker'
 import { toWhatsApp, whatsAppToHtml } from './whatsappFormat'
 
@@ -10,8 +10,12 @@ interface Props {
   initialText: string
   /** Gets the text with WhatsApp's own marks, such as *bold*. */
   onChange: (text: string) => void
-  /** A dropped or pasted file. WhatsApp can't show pictures inside the text, so it is sent as the attachment. */
+  /** A dropped, pasted or chosen file. A WhatsApp message has one picture or file, so it replaces the one before. */
   onFile?: (file: File) => void
+  /** Address of the picture to show. WhatsApp always puts it above the text. */
+  picture?: string
+  onRemovePicture?: () => void
+  uploading?: boolean
 }
 
 function Tool({ name, face, active, run, disabled, style }: { name: string; face: string; active?: boolean; run: () => void; disabled?: boolean; style?: CSSProperties }) {
@@ -24,7 +28,8 @@ function Tool({ name, face, active, run, disabled, style }: { name: string; face
 }
 
 /** Text box that shows formatting as it will look, limited to what WhatsApp supports. */
-export default function WhatsAppEditor({ label, initialText, onChange, onFile }: Props) {
+export default function WhatsAppEditor({ label, initialText, onChange, onFile, picture, onRemovePicture, uploading }: Props) {
+  const picker = useRef<HTMLInputElement>(null)
   const [start] = useState(() => whatsAppToHtml(initialText))
   const [over, setOver] = useState(false)
   const editor = useEditor({
@@ -76,11 +81,34 @@ export default function WhatsAppEditor({ label, initialText, onChange, onFile }:
         <Tool name="Numbered list" face="1. List" active={editor.isActive('orderedList')} run={() => c().toggleOrderedList().run()} />
         <Tool name="Quote" face="❝" active={editor.isActive('blockquote')} run={() => c().toggleBlockquote().run()} />
         <EmojiPicker onPick={(e) => c().insertContent({ type: 'text', text: e, marks: editor.state.selection.$from.marks().map((m) => m.toJSON()) }).run()} />
+        <button type="button" title="Insert picture" aria-label="Insert picture" onClick={() => picker.current?.click()}>
+          🖼 Picture
+        </button>
+        <input
+          ref={picker}
+          type="file"
+          accept="image/*"
+          hidden
+          aria-label="Choose picture"
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            if (file) onFile?.(file)
+            e.target.value = ''
+          }}
+        />
         <Tool name="Undo" face="↶" disabled={!editor.can().undo()} run={() => c().undo().run()} />
         <Tool name="Redo" face="↷" disabled={!editor.can().redo()} run={() => c().redo().run()} />
       </div>
+      {picture && (
+        <div className="wa-picture">
+          <img src={picture} alt="In this message" />
+          <button type="button" className="btn btn-sm" onClick={onRemovePicture}>
+            Remove picture
+          </button>
+        </div>
+      )}
       <EditorContent editor={editor} />
-      <div className="rich-status muted small">A picture or file dropped here is added as the attachment.</div>
+      <div className="rich-status muted small">{uploading ? 'Adding picture…' : picture ? 'WhatsApp shows the picture above the text. A new picture replaces this one.' : 'Drop or paste a picture here. A WhatsApp message can have one.'}</div>
     </div>
   )
 }

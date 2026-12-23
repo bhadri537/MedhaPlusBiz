@@ -206,6 +206,9 @@ public class ApiTests(ApiFactory factory)
         Assert.Equal("Skipped", rows[noConsent].Item2);
         Assert.Equal(("Hi Ravi", "Pending"), rows[typed]);
 
+        var picture = await Read<JsonElement>(await c.PostAsJsonAsync("/api/campaigns", new { name = "Picture", mediaUrl = "/media/a.png", provider = "simulator", extraPhones = new[] { new { phone = typed } } }));
+        Assert.Equal(1, picture.GetProperty("stats").GetProperty("pending").GetInt32());
+
         var wrong = await c.PostAsJsonAsync("/api/campaigns", Campaign(new { phone = "12345" }));
         Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
         Assert.Contains("12345 is not a valid phone number", await wrong.Content.ReadAsStringAsync());

@@ -112,7 +112,9 @@ public class MessagingService(
         if (EmailCampaignService.ProviderName.Equals(req.Provider, StringComparison.OrdinalIgnoreCase)) return await CreateEmailCampaignAsync(req, actor, source, ct);
         var provider = providers.Resolve(req.Provider, _opt.DefaultProvider);
         var template = req.TemplateId is { } tid ? await GetTemplateAsync(tid, ct) : null;
-        var bodyTemplate = FirstNonEmpty(req.Body, template?.Body) ?? throw new ValidationException("Provide a message body or a templateId.");
+        // A picture or file can go without text.
+        var bodyTemplate = FirstNonEmpty(req.Body, template?.Body)
+                           ?? (FirstNonEmpty(req.MediaUrl, template?.MediaUrl) is null ? throw new ValidationException("Provide a message body, a file or a templateId.") : "");
         var batchSize = Math.Clamp(req.BatchSize ?? 50, 1, _opt.MaxBatchSize);
         var delay = Math.Clamp(req.BatchDelaySeconds ?? 60, 0, 24 * 3600);
 

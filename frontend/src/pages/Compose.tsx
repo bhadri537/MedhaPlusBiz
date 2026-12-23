@@ -1,9 +1,10 @@
 import { Suspense, lazy, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api, qs } from '../api'
-import { parseAddresses, type TypedAddress } from '../components/emailText'
+import { parseAddresses, prepareImage, type TypedAddress } from '../components/emailText'
 import { ErrorBanner, Field, Notice, PageHeader, useAction, useLoad } from '../components/ui'
 import { parsePhones, type TypedPhone } from '../components/phones'
+import { isPicture } from '../components/picture'
 import { whatsAppToHtml } from '../components/whatsappFormat'
 import { WhatsAppText } from '../components/whatsappText'
 import type { Campaign, Contact, EmailStatus, Group, GroupMember, MailField, Paged, Provider, Template } from '../types'
@@ -107,7 +108,8 @@ export default function ComposePage() {
 
   const chosenTemplate = templates.data?.find((t) => t.id === templateId)
   // A picture without text is also a message.
-  const effectiveBody = byEmail ? email.text.trim() || (email.html.includes('<img') ? ' ' : '') : body || chosenTemplate?.body || ''
+  const effectiveBody = byEmail ? email.text.trim() || (email.html.includes('<img') ? ' ' : '') : body || chosenTemplate?.body || (mediaUrl ? ' ' : '')
+  const picture = !byEmail && isPicture(mediaUrl) ? mediaUrl : undefined
   const selectedProvider = providers.data?.find((p) => p.name === provider)
   const chosenGroups = groups?.filter((g) => groupIds.includes(g.id)) ?? []
 
@@ -221,9 +223,11 @@ export default function ComposePage() {
 
   const onFile = async (file: File | undefined) => {
     if (!file) return
-    const form = new FormData()
-    form.append('file', file)
-    const r = await upload.run(() => api.upload<{ url: string; contentType: string }>('/api/media', form))
+    const r = await upload.run(async () => {
+      const form = new FormData()
+      form.append('file', !byEmail && file.type.startsWith('image/') ? await prepareImage(file) : file)
+      return api.upload<{ url: string; contentType: string }>('/api/media', form)
+    })
     if (r) {
       setMediaUrl(r.url)
       setMediaType(r.contentType)
@@ -474,7 +478,7 @@ export default function ComposePage() {
             <div className="field">
               <span className="field-label">Message text</span>
               <Suspense fallback={<div className="muted">Loading the editor…</div>}>
-                <WhatsAppEditor key={bodyVersion} label="Message text" initialText={body} onChange={setBody} onFile={onFile} />
+                <WhatsAppEditor key={bodyVersion} label="Message text" initialText={body} onChange={setBody} onFile={onFile} picture={picture} uploading={upload.busy} onRemovePicture={() => { setMediaUrl(''); setMediaType('') }} />
               </Suspense>
               <span className="field-hint">{PLACEHOLDER_HELP}</span>
             </div>
@@ -482,7 +486,7 @@ export default function ComposePage() {
           {preview && effectiveBody && (
             <div>
               {!byEmail && <div className="field-label">Preview ({preview.who})</div>}
-              {!byEmail && <pre className="preview-bubble"><WhatsAppText text={preview.text || ' '} /></pre>}
+              {!byEmail && <pre className="preview-bubble">{picture && <img className="wa-bubble-picture" src={picture} alt="" />}<WhatsAppText text={effectiveBody.trim() ? preview.text : ''} /></pre>}
               {preview.missing.length > 0 && (
                 <Notice kind="warn">
                   {byEmail
@@ -536,7 +540,11 @@ export default function ComposePage() {
             </Notice>
           )}
           {!byEmail && selectedProvider && !selectedProvider.capabilities.media && mediaUrl && (
-            <Notice kind="warn">Click-to-chat links cannot carry attachments; the file link is added to the message text instead.</Notice>
+            <Notice kind="warn">
+              {picture
+                ? 'A click-to-chat link can\'t carry the picture. It is copied for you each time WhatsApp opens, so press Ctrl+V there before you send.'
+                : 'Click-to-chat links cannot carry attachments; the file link is added to the message text instead.'}
+            </Notice>
           )}
           <div className="form-row three">
             {byEmail ? (
@@ -558,7 +566,7 @@ export default function ComposePage() {
         </section>
 
         <div className="form-actions sticky">
-          <button className="btn btn-primary" disabled={action.busy || addingPictures || (groupIds.length === 0 && contactIds.length === 0 && !(byEmail ? typed : phones).length && !addressText.trim()) || !effectiveBody}>
+          <button className="btn btn-primary" disabled={action.busy || addingPictures || upload.busy || (groupIds.length === 0 && contactIds.length === 0 && !(byEmail ? typed : phones).length && !addressText.trim()) || !effectiveBody}>
             {action.busy ? 'Preparing…' : 'Create draft and preview'}
           </button>
         </div>

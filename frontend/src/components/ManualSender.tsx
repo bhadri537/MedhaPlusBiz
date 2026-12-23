@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, qs } from '../api'
 import type { Message, Paged } from '../types'
+import { copyPicture, isPicture, loadPng } from './picture'
 import { ErrorBanner, Notice, useLoad } from './ui'
 import { WhatsAppText } from './whatsappText'
 
@@ -24,10 +25,19 @@ export default function ManualSender({ campaignId, waiting, onChanged }: Props) 
   const [current, setCurrent] = useState<Message | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [blocked, setBlocked] = useState(false)
+  const [copied, setCopied] = useState(false)
 
   const left = queue.data?.items.filter((m) => !done.includes(m.id)) ?? []
 
-  const open = (m: Message | null) => {
+  // Everyone in a campaign gets the same picture. It is loaded early, because copying only works directly after a click.
+  const pictureUrl = queue.data?.items.map((m) => m.mediaUrl).find(isPicture)
+  const png = useLoad(async () => (pictureUrl ? await loadPng(pictureUrl) : null), [pictureUrl])
+
+  const open = async (m: Message | null) => {
+    if (m && png.data) {
+      // Copied before WhatsApp opens: a page in the background may not use the clipboard.
+      setCopied(await copyPicture(png.data).then(() => true, () => false))
+    }
     setCurrent(m)
     // The same window is used for everyone where the browser allows it.
     if (m) setBlocked(!window.open(m.deepLink ?? '', 'medhaplus-whatsapp'))
@@ -37,7 +47,7 @@ export default function ManualSender({ campaignId, waiting, onChanged }: Props) 
     setError(null)
     setDone((d) => [...d, m.id])
     // Opened before saving, because browsers only allow a new window directly after a click.
-    if (current?.id === m.id) open(left.find((x) => x.id !== m.id) ?? null)
+    if (current?.id === m.id) void open(left.find((x) => x.id !== m.id) ?? null)
     try {
       await api.post(`/api/messages/${m.id}/manual-confirm`, { sent: result === 'sent', failed: result === 'failed' })
     } catch (e) {
@@ -60,8 +70,14 @@ export default function ManualSender({ campaignId, waiting, onChanged }: Props) 
             <strong>{current.recipientName || current.recipient}</strong> <span className="mono small muted">{current.recipient}</span> <span className="muted small">· {left.length} left</span>
           </p>
           <pre className="preview-bubble">
+            {pictureUrl && <img className="wa-bubble-picture" src={pictureUrl} alt="Picture for this message" />}
             <WhatsAppText text={current.body} />
           </pre>
+          {pictureUrl && (
+            <Notice kind={copied ? 'info' : 'warn'}>
+              {copied ? 'The picture is copied. In WhatsApp, click the message box and press Ctrl+V, then Send.' : 'The picture could not be copied. Right-click it above, choose Copy image, and paste it in WhatsApp with Ctrl+V.'}
+            </Notice>
+          )}
           <p className="muted small">Press Send in WhatsApp, come back here and choose what happened.</p>
           <div className="inline">
             <button className="btn btn-primary" onClick={() => finish(current, 'sent')}>
@@ -85,7 +101,7 @@ export default function ManualSender({ campaignId, waiting, onChanged }: Props) 
         left.length > 0 && (
           <>
             <p className="muted small">WhatsApp opens for one person at a time with the message filled in. You press Send there, and one click here saves the result and opens the next person.</p>
-            <button className="btn btn-primary" onClick={() => open(left[0])}>
+            <button className="btn btn-primary" disabled={png.loading} onClick={() => open(left[0])}>
               Start sending ({waiting})
             </button>
           </>

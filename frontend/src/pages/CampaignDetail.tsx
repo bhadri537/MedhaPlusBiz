@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { api, download, qs } from '../api'
 import { useAuth } from '../auth'
 import { Empty, ErrorBanner, Notice, PageHeader, Pager, Stat, StatusBadge, fmtDate, useAction, useLoad } from '../components/ui'
+import { isPicture } from '../components/picture'
 import ManualSender from '../components/ManualSender'
 import { WhatsAppText } from '../components/whatsappText'
 import type { Campaign, Message, Paged } from '../types'
@@ -171,8 +172,9 @@ export default function CampaignDetailPage() {
                     </td>
                     {!byEmail && (
                       <td className="msg-cell">
+                        {isPicture(m.mediaUrl) && <img className="wa-thumb" src={m.mediaUrl ?? undefined} alt="" loading="lazy" />}
                         <div className="pre-wrap"><WhatsAppText text={m.body} /></div>
-                        {m.mediaUrl && <div className="small muted">Attachment: {m.mediaUrl.split('/').pop()}</div>}
+                        {m.mediaUrl && !isPicture(m.mediaUrl) && <div className="small muted">Attachment: {m.mediaUrl.split('/').pop()}</div>}
                       </td>
                     )}
                     <td>

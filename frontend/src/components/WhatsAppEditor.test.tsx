@@ -31,6 +31,16 @@ describe('WhatsAppEditor', () => {
   })
 })
 
+describe('WhatsAppEditor picture', () => {
+  it('shows the picture in the box and can remove it', () => {
+    const onRemove = vi.fn()
+    render(<WhatsAppEditor label="Message text" initialText="" onChange={vi.fn()} picture="/media/a.png" onRemovePicture={onRemove} />)
+    expect(screen.getByRole('img', { name: 'In this message' })).toHaveAttribute('src', '/media/a.png')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove picture' }))
+    expect(onRemove).toHaveBeenCalled()
+  })
+})
+
 describe('WhatsApp text', () => {
   const text = (value: string, ...marks: string[]) => ({ type: 'text', text: value, marks: marks.map((type) => ({ type })) })
   const paragraph = (...content: object[]) => toWhatsApp({ type: 'doc', content: [{ type: 'paragraph', content }] })

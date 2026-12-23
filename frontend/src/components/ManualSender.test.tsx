@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { api } from '../api'
 import ManualSender from './ManualSender'
+import * as picture from './picture'
 
 const message = (id: string, name: string) => ({ id, recipientName: name, recipient: '+91' + id, body: `Hi ${name}`, status: 'AwaitingManualSend', deepLink: `https://wa.me/91${id}?text=Hi` })
 
@@ -29,6 +30,19 @@ describe('ManualSender', () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/messages/2/manual-confirm', { sent: false, failed: true }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2))
     expect(open).toHaveBeenCalledTimes(2)
+  })
+
+  it('copies the picture before WhatsApp opens', async () => {
+    const steps: string[] = []
+    vi.spyOn(api, 'get').mockResolvedValue({ items: [{ ...message('1', 'Ann'), mediaUrl: '/media/a.png' }], total: 1, page: 1, pageSize: 200 } as never)
+    vi.spyOn(picture, 'loadPng').mockResolvedValue(new Blob())
+    vi.spyOn(picture, 'copyPicture').mockImplementation(async () => void steps.push('copy'))
+    vi.spyOn(window, 'open').mockImplementation(() => (steps.push('open'), {} as Window))
+    render(<ManualSender campaignId="c" waiting={1} onChanged={vi.fn()} />)
+    await waitFor(() => expect(picture.loadPng).toHaveBeenCalled())
+    fireEvent.click(await screen.findByRole('button', { name: 'Start sending (1)' }))
+    expect(await screen.findByText(/The picture is copied/)).toBeInTheDocument()
+    expect(steps).toEqual(['copy', 'open'])
   })
 
   it('keeps a person in the list when the result was not saved', async () => {
