@@ -46,7 +46,7 @@ public class MetaCloudApiProvider(HttpClient http, IOptions<MetaOptions> options
             var (code, message) = ParseError(body);
             var transient = res.StatusCode == HttpStatusCode.TooManyRequests || (int)res.StatusCode >= 500
                             || code is 130429 or 131016 or 131000 or 133004;
-            return SendResult.Fail($"Cloud API {(int)res.StatusCode} ({code}): {message}", transient);
+            return SendResult.Fail(Explain(code) ?? $"Cloud API {(int)res.StatusCode} ({code}): {message}", transient);
         }
         catch (HttpRequestException ex)
         {
@@ -178,6 +178,17 @@ public class MetaCloudApiProvider(HttpClient http, IOptions<MetaOptions> options
     {
         if (!IsConfigured) throw new ValidationException("Meta Cloud API is not configured (WhatsApp:Meta:AccessToken and PhoneNumberId).");
     }
+
+    /// <summary>Plain wording for the errors people meet most. Null for the others, which keep Meta's text.</summary>
+    public static string? Explain(int code) => code switch
+    {
+        190 => "The WhatsApp access token has expired or is not valid. Create a new one in Meta and update META_ACCESS_TOKEN (190)",
+        131026 => "This number is not on WhatsApp, or it can't receive business messages (131026)",
+        131030 => "You are sending from Meta's test number, which only reaches numbers on its allowed list. Connect your own business number in Meta (131030)",
+        131047 => "This person has not written to you in the last 24 hours, so WhatsApp only accepts a template approved by Meta (131047)",
+        131049 => "WhatsApp limited marketing messages to this person. Try again after a day or more (131049)",
+        _ => null,
+    };
 
     private static (int code, string message) ParseError(string body)
     {

@@ -1,14 +1,18 @@
 import { Suspense, lazy, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api, qs } from '../api'
-import { parseAddresses, textToHtml, type TypedAddress } from '../components/emailText'
+import { parseAddresses, type TypedAddress } from '../components/emailText'
 import { ErrorBanner, Field, Notice, PageHeader, useAction, useLoad } from '../components/ui'
+import { parsePhones, type TypedPhone } from '../components/phones'
+import { whatsAppToHtml } from '../components/whatsappFormat'
+import { WhatsAppText } from '../components/whatsappText'
 import type { Campaign, Contact, EmailStatus, Group, GroupMember, MailField, Paged, Provider, Template } from '../types'
 import { ContactForm } from './Contacts'
 import { ContactPicker, CreateGroup, EditGroup } from './Groups'
 import { PLACEHOLDER_HELP } from './Templates'
 
-// The editor is large, so it is only loaded for emails.
+// The editors are large, so they are loaded after the page.
+const WhatsAppEditor = lazy(() => import('../components/WhatsAppEditor'))
 const RichTextEditor = lazy(() => import('../components/RichTextEditor'))
 
 interface NavState {
@@ -29,6 +33,9 @@ interface MailPerson {
   field: MailField
   /** Typed in, so not in the contact list. */
   typed?: boolean
+  phone?: string
+  /** Why this person will be left out. */
+  skipped?: string
 }
 
 function FieldSelect({ label, value, onChange }: { label: string; value: MailField; onChange: (f: MailField) => void }) {
@@ -61,6 +68,7 @@ export default function ComposePage() {
   const [groupFields, setGroupFields] = useState<Record<string, MailField>>({})
   const [personFields, setPersonFields] = useState<Record<string, MailField>>({})
   const [typed, setTyped] = useState<(TypedAddress & { field: MailField })[]>([])
+  const [phones, setPhones] = useState<TypedPhone[]>([])
   const [addressText, setAddressText] = useState('')
   const [addressError, setAddressError] = useState<string | null>(null)
   const [editingContact, setEditingContact] = useState<Contact | 'new' | null>(null)
@@ -69,7 +77,8 @@ export default function ComposePage() {
   const [perEmail, setPerEmail] = useState(50)
   // The editor keeps its own text. A new version number makes it start again with "start".
   const [email, setEmail] = useState({ html: '', text: '' })
-  const [emailStart, setEmailStart] = useState({ html: '', version: 0 })
+  const [emailVersion, setEmailVersion] = useState(0)
+  const [bodyVersion, setBodyVersion] = useState(0)
   const [addingPictures, setAddingPictures] = useState(false)
   const [subject, setSubject] = useState('')
   const [templateId, setTemplateId] = useState('')
@@ -85,7 +94,9 @@ export default function ComposePage() {
   const action = useAction()
   const upload = useAction()
 
-  const provider = chosenProvider || providers.data?.find((p) => p.isDefault)?.name || providers.data?.[0]?.name || ''
+  // Automatic sending comes first when it is set up. The simulator only pretends to send.
+  const automatic = providers.data?.find((p) => p.isConfigured && p.capabilities.automatedSending && p.name !== 'simulator')
+  const provider = chosenProvider || automatic?.name || providers.data?.find((p) => p.isDefault)?.name || providers.data?.[0]?.name || ''
 
   // Resolve names for directly selected contacts.
   useEffect(() => {
@@ -99,10 +110,9 @@ export default function ComposePage() {
   const effectiveBody = byEmail ? email.text.trim() || (email.html.includes('<img') ? ' ' : '') : body || chosenTemplate?.body || ''
   const selectedProvider = providers.data?.find((p) => p.name === provider)
   const chosenGroups = groups?.filter((g) => groupIds.includes(g.id)) ?? []
-  const memberTotal = chosenGroups.reduce((a, g) => a + g.memberCount, 0)
 
-  // For email, show who is in the chosen groups, so that each person can be put in To, Cc or Bcc.
-  const memberKey = byEmail ? groupIds.join(',') : ''
+  // Show who is in the chosen groups. For email, each person can be put in To, Cc or Bcc.
+  const memberKey = groupIds.join(',')
   const members = useLoad(
     async () => Object.fromEntries(await Promise.all((memberKey ? memberKey.split(',') : []).map(async (id) => [id, await api.get<GroupMember[]>(`/api/groups/${id}/members`)] as const))),
     [memberKey],
@@ -122,9 +132,20 @@ export default function ComposePage() {
   const count = (f: MailField) => reachable.filter((p) => p.field === f).length
   const visible = count('To') + count('Cc')
 
+  // The same list for WhatsApp, with phone numbers.
+  const callable = new Map<string, MailPerson>()
+  const callee = (id: string, x: Pick<Contact, 'name' | 'phone' | 'consentGiven' | 'optedOutAt'>): MailPerson => ({
+    id, name: x.name || x.phone, phone: x.phone, valid: true, field: 'Bcc', skipped: x.optedOutAt ? 'opted out, will be skipped' : x.consentGiven ? undefined : 'no consent, will be skipped',
+  })
+  for (const g of chosenGroups) for (const m of members.data?.[g.id] ?? []) callable.set(m.contactId, callee(m.contactId, m))
+  for (const c of selectedContacts) callable.set(c.id, callee(c.id, c))
+  for (const t of phones) callable.set(t.phone, { id: t.phone, name: t.name ?? t.phone, phone: t.phone, valid: true, field: 'Bcc', typed: true })
+  const phoneList = [...callable.values()]
+  const list = byEmail ? mailList : phoneList
+
   const startEmail = (html: string, text: string) => {
     setEmail({ html, text })
-    setEmailStart((s) => ({ html, version: s.version + 1 }))
+    setEmailVersion((v) => v + 1)
   }
   const addTyped = () => {
     const { found, wrong } = parseAddresses(addressText)
@@ -134,9 +155,19 @@ export default function ComposePage() {
     setAddressText(wrong.join(', '))
     setAddressError(wrong.length ? `Not a valid email address: ${wrong.join(', ')}` : found.length > fresh.length ? 'Addresses that are already in the list were not added again.' : null)
   }
+  const addPhones = () => {
+    const { found, wrong } = parsePhones(addressText)
+    // The last ten digits are the same with and without the country code.
+    const known = new Set(phoneList.map((p) => p.phone?.slice(-10)))
+    const fresh = found.filter((p) => !known.has(p.phone.slice(-10)) && known.add(p.phone.slice(-10)))
+    setPhones([...phones, ...fresh])
+    setAddressText(wrong.join(', '))
+    setAddressError(wrong.length ? `Not a valid phone number: ${wrong.join(', ')}` : found.length > fresh.length ? 'Numbers that are already in the list were not added again.' : null)
+  }
+  const addOthers = byEmail ? addTyped : addPhones
   const setPersonField = (p: MailPerson, field: MailField) =>
     p.typed ? setTyped(typed.map((t) => (t.email === p.id ? { ...t, field } : t))) : setPersonFields({ ...personFields, [p.id]: field })
-  const removePerson = (p: MailPerson) => (p.typed ? setTyped(typed.filter((t) => t.email !== p.id)) : setContactIds(contactIds.filter((id) => id !== p.id)))
+  const removePerson = (p: MailPerson) => (p.typed ? (byEmail ? setTyped(typed.filter((t) => t.email !== p.id)) : setPhones(phones.filter((t) => t.phone !== p.id))) : setContactIds(contactIds.filter((id) => id !== p.id)))
   const editContact = async (id: string) => {
     const c = await action.run(() => api.get<Contact>(`/api/contacts/${id}`))
     if (c) setEditingContact(c)
@@ -149,8 +180,10 @@ export default function ComposePage() {
 
   const chooseChannel = (next: Channel) => {
     if (next === channel) return
-    if (next === 'Email' && !email.html && body) startEmail(textToHtml(body), body)
+    if (next === 'Email' && !email.html && body) startEmail(whatsAppToHtml(body), body)
     setChannel(next)
+    setAddressText('')
+    setAddressError(null)
     setTemplateId('')
     const hidden = next === 'Email' ? 'Phone' : 'Mail'
     setGroupIds(groupIds.filter((id) => allGroups.data?.find((g) => g.id === id)?.channel !== hidden))
@@ -199,9 +232,9 @@ export default function ComposePage() {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    // An address that was typed but not added yet would silently be left out.
-    if (byEmail && addressText.trim()) {
-      setAddressError('Press Add to include this address, or clear the box.')
+    // An address or number that was typed but not added yet would silently be left out.
+    if (addressText.trim()) {
+      setAddressError(`Press Add to include this ${byEmail ? 'address' : 'number'}, or clear the box.`)
       addressBox.current?.focus()
       return
     }
@@ -209,6 +242,7 @@ export default function ComposePage() {
       api.post<Campaign>('/api/campaigns', {
         name, body: byEmail ? null : body || null, templateId: templateId || null, contactIds, groupIds, mediaUrl: mediaUrl || null, mediaType: mediaType || null,
         provider: byEmail ? 'email' : provider, batchSize: byEmail ? perEmail : batchSize, batchDelaySeconds: delay,
+        ...(!byEmail && { extraPhones: phones }),
         ...(byEmail && {
           subject: subject || null,
           groupFields: Object.fromEntries(groupIds.map((id) => [id, fieldOf(id)])),
@@ -318,17 +352,16 @@ export default function ComposePage() {
               </button>
             </div>
           </div>
-          {byEmail && (
-            <div className="field">
+          <div className="field">
               <label className="field-label" htmlFor="other-addresses">
-                Other email addresses
+                {byEmail ? 'Other email addresses' : 'Other phone numbers'}
               </label>
               <div className="inline address-row">
                 <input
                   id="other-addresses"
                   ref={addressBox}
                   value={addressText}
-                  placeholder="name@example.com, Ravi Kumar <ravi@example.com>"
+                  placeholder={byEmail ? 'name@example.com, Ravi Kumar <ravi@example.com>' : '+91 98400 00001, Ravi Kumar <98400 00002>'}
                   onChange={(e) => {
                     setAddressText(e.target.value)
                     setAddressError(null)
@@ -337,28 +370,27 @@ export default function ComposePage() {
                     if (e.key !== 'Enter') return
                     // Enter would otherwise submit the whole page.
                     e.preventDefault()
-                    addTyped()
+                    addOthers()
                   }}
                 />
-                <button type="button" className="btn" disabled={!addressText.trim()} onClick={addTyped}>
+                <button type="button" className="btn" disabled={!addressText.trim()} onClick={addOthers}>
                   Add
                 </button>
               </div>
-              {addressError ? <span className="field-error" role="alert">{addressError}</span> : <span className="field-hint">For people who are not in your contacts. Separate several addresses with commas.</span>}
-            </div>
-          )}
-          {byEmail && mailList.length > 0 && (
+              {addressError ? <span className="field-error" role="alert">{addressError}</span> : <span className="field-hint">For people who are not in your contacts. Separate several {byEmail ? 'addresses' : 'numbers'} with commas.</span>}
+          </div>
+          {list.length > 0 && (
             <div className="field">
               <span className="field-label">
-                People: {count('To')} in To, {count('Cc')} in Cc, {count('Bcc')} in Bcc
-                {mailList.length > reachable.length && `, ${mailList.length - reachable.length} without a valid email`}
+                {byEmail ? `People: ${count('To')} in To, ${count('Cc')} in Cc, ${count('Bcc')} in Bcc` : `People: ${list.length}`}
+                {byEmail && mailList.length > reachable.length && `, ${mailList.length - reachable.length} without a valid email`}
               </span>
               <div className="picker mail-people">
-                {mailList.map((p) => (
+                {list.map((p) => (
                   <div key={p.id} className="picker-row">
                     <span>{p.name}</span>
-                    <span className="muted small mail-address">{p.valid ? p.email : 'No valid email address, will be skipped'}</span>
-                    {p.valid && <FieldSelect label={`Field for ${p.name}`} value={p.field} onChange={(f) => setPersonField(p, f)} />}
+                    <span className="muted small mail-address">{byEmail ? (p.valid ? p.email : 'No valid email address, will be skipped') : p.skipped ? `${p.phone} · ${p.skipped}` : p.phone}</span>
+                    {byEmail && p.valid && <FieldSelect label={`Field for ${p.name}`} value={p.field} onChange={(f) => setPersonField(p, f)} />}
                     {!p.typed && (
                       <button type="button" className="btn btn-sm" aria-label={`Edit contact ${p.name}`} onClick={() => editContact(p.id)}>
                         Edit
@@ -380,7 +412,7 @@ export default function ComposePage() {
             </Notice>
           )}
           <p className="muted small">
-            {byEmail ? `${reachable.length} people have a valid email address.` : `About ${memberTotal + contactIds.length} recipients before de-duplication.`} Contacts without consent, people who opted out and duplicates of
+            {byEmail ? `${reachable.length} people have a valid email address.` : `Each person gets a separate message.`} Contacts without consent, people who opted out and duplicates of
             messages sent in the last 24 hours are skipped automatically.
           </p>
         </section>
@@ -398,8 +430,11 @@ export default function ComposePage() {
                   setTemplateId(e.target.value)
                   const t = templates.data?.find((x) => x.id === e.target.value)
                   if (t) {
-                    if (byEmail) startEmail(textToHtml(t.body), t.body)
-                    else setBody(t.body)
+                    if (byEmail) startEmail(whatsAppToHtml(t.body), t.body)
+                    else {
+                      setBody(t.body)
+                      setBodyVersion((v) => v + 1)
+                    }
                     if (t.subject) setSubject(t.subject)
                     if (t.mediaUrl) setMediaUrl(t.mediaUrl)
                     if (t.mediaType) setMediaType(t.mediaType)
@@ -425,9 +460,9 @@ export default function ComposePage() {
               <span className="field-label">Message text</span>
               <Suspense fallback={<div className="muted">Loading the editor…</div>}>
                 <RichTextEditor
-                  key={emailStart.version}
+                  key={emailVersion}
                   label="Message text"
-                  initialHtml={emailStart.html}
+                  initialHtml={email.html}
                   onChange={(html, text) => setEmail({ html, text })}
                   uploadImage={uploadImage}
                   onBusy={setAddingPictures}
@@ -436,14 +471,18 @@ export default function ComposePage() {
               <span className="field-hint">Everyone gets the same email, so names and other personal details can't be filled in.</span>
             </div>
           ) : (
-            <Field label="Message text" hint={PLACEHOLDER_HELP}>
-              <textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} required={!templateId} />
-            </Field>
+            <div className="field">
+              <span className="field-label">Message text</span>
+              <Suspense fallback={<div className="muted">Loading the editor…</div>}>
+                <WhatsAppEditor key={bodyVersion} label="Message text" initialText={body} onChange={setBody} onFile={onFile} />
+              </Suspense>
+              <span className="field-hint">{PLACEHOLDER_HELP}</span>
+            </div>
           )}
           {preview && effectiveBody && (
             <div>
               {!byEmail && <div className="field-label">Preview ({preview.who})</div>}
-              {!byEmail && <pre className="preview-bubble">{preview.text || ' '}</pre>}
+              {!byEmail && <pre className="preview-bubble"><WhatsAppText text={preview.text || ' '} /></pre>}
               {preview.missing.length > 0 && (
                 <Notice kind="warn">
                   {byEmail
@@ -482,13 +521,20 @@ export default function ComposePage() {
                     {!p.isConfigured
                       ? 'Not configured (needs Meta API access)'
                       : p.capabilities.automatedSending
-                        ? 'Sends automatically with delivery tracking.'
+                        ? 'Sends by itself after you approve. Numbers that can\'t be reached are marked as failed.'
                         : 'You open each prepared WhatsApp link and press send yourself.'}
                   </span>
                 </label>
               ))}
             </div>
           </Field>}
+          {!byEmail && selectedProvider?.capabilities.requiresMetaAccess && (
+            <Notice kind="warn">
+              {chosenTemplate?.providerTemplateName
+                ? 'This template was approved by Meta, so its approved wording is sent. Changes to the text above are not used.'
+                : 'WhatsApp delivers your own text only to people who wrote to you in the last 24 hours. For everyone else, choose a template that Meta has approved.'}
+            </Notice>
+          )}
           {!byEmail && selectedProvider && !selectedProvider.capabilities.media && mediaUrl && (
             <Notice kind="warn">Click-to-chat links cannot carry attachments; the file link is added to the message text instead.</Notice>
           )}
@@ -512,7 +558,7 @@ export default function ComposePage() {
         </section>
 
         <div className="form-actions sticky">
-          <button className="btn btn-primary" disabled={action.busy || addingPictures || (groupIds.length === 0 && contactIds.length === 0 && !(byEmail && (typed.length > 0 || addressText.trim()))) || !effectiveBody}>
+          <button className="btn btn-primary" disabled={action.busy || addingPictures || (groupIds.length === 0 && contactIds.length === 0 && !(byEmail ? typed : phones).length && !addressText.trim()) || !effectiveBody}>
             {action.busy ? 'Preparing…' : 'Create draft and preview'}
           </button>
         </div>

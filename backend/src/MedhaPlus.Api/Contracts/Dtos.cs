@@ -82,7 +82,8 @@ public record InboundDto(Guid Id, string From, string? FromName, Guid? ContactId
 {
     public static InboundDto Map(InboundMessage m) => new(m.Id, m.From, m.FromName, m.ContactId, m.Body, m.MessageType, m.MediaId, m.Provider, m.ReceivedAt);
 }
-public record ManualConfirmRequest(bool Sent = true);
+/// <summary>Failed takes priority over Sent. With both false the message is skipped.</summary>
+public record ManualConfirmRequest(bool Sent = true, bool Failed = false);
 
 public record ChannelDto(Guid Id, string Name, string? Description, string? Url, bool IsMonitored, DateTime CreatedAt, DateTime? LastImportedAt, int MessageCount);
 public record UpsertChannelRequest([Required, MaxLength(200)] string Name, string? Description, string? Url, bool IsMonitored = true);

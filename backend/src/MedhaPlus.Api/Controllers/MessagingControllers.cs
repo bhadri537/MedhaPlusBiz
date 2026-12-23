@@ -144,11 +144,11 @@ public class MessagesController(AppDbContext db, MessagingService messaging) : C
             .Where(m => m.Status == MessageStatus.AwaitingManualSend && (campaignId == null || m.CampaignId == campaignId))
             .OrderBy(m => m.CreatedAt).Take(500).ToListAsync(ct)).Select(MessageDto.From).ToList();
 
-    /// <summary>Confirm (sent=true) or skip (sent=false) a click-to-chat message after handling it in WhatsApp.</summary>
+    /// <summary>Confirm (sent=true), fail (failed=true) or skip (sent=false) a click-to-chat message after handling it in WhatsApp.</summary>
     [HttpPost("{id:guid}/manual-confirm")]
     [Authorize(Policy = Policies.Write)]
     public async Task<MessageDto> ManualConfirm(Guid id, ManualConfirmRequest req, CancellationToken ct) =>
-        MessageDto.From(await messaging.MarkManualAsync(id, req.Sent, ct));
+        MessageDto.From(await messaging.MarkManualAsync(id, req.Failed ? MessageStatus.Failed : req.Sent ? MessageStatus.Sent : MessageStatus.Skipped, ct));
 
     [HttpPost("retry-failed")]
     [Authorize(Policy = Policies.Write)]

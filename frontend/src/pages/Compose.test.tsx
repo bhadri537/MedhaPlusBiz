@@ -15,6 +15,8 @@ const members = [
   { ...member, contactId: 'c3', name: 'Eve', email: null, hasValidEmail: false },
 ]
 let configured = true
+const provider = (name: string, automatedSending: boolean) => ({ name, displayName: name, isConfigured: true, isDefault: name === 'deeplink', capabilities: { automatedSending, media: true, requiresMetaAccess: name === 'meta' } })
+let providers: object[] = []
 
 // The real editor is tested in RichTextEditor.test.tsx.
 vi.mock('../components/RichTextEditor', () => ({
@@ -22,19 +24,70 @@ vi.mock('../components/RichTextEditor', () => ({
     <textarea aria-label={label} defaultValue={initialHtml} onChange={(e) => onChange(`<p>${e.target.value}</p>`, e.target.value)} />
   ),
 }))
+vi.mock('../components/WhatsAppEditor', () => ({
+  default: ({ label, initialText, onChange }: { label: string; initialText: string; onChange: (text: string) => void }) => (
+    <textarea aria-label={label} defaultValue={initialText} onChange={(e) => onChange(e.target.value)} />
+  ),
+}))
 const typeMessage = (value: string) => fireEvent.change(screen.getByLabelText('Message text'), { target: { value } })
 
 beforeEach(() => {
   configured = true
+  providers = []
   vi.spyOn(api, 'get').mockImplementation((url: string) =>
     Promise.resolve(
-      url === '/api/groups' ? groups : url.endsWith('/members') ? members : url === '/api/providers/email' ? { isConfigured: configured, from: 'office@example.com', maxPerEmail: 100 } : [],
+      url === '/api/groups' ? groups : url.endsWith('/members') ? members : url === '/api/providers/email' ? { isConfigured: configured, from: 'office@example.com', maxPerEmail: 100 } : url === '/api/providers' ? providers : [],
     ) as never)
   vi.spyOn(api, 'post').mockResolvedValue({ id: 'x', text: '', missingVariables: [] } as never)
 })
 afterEach(() => vi.restoreAllMocks())
 
 const show = (state?: object) => render(<MemoryRouter initialEntries={[{ pathname: '/send', state }]}><ComposePage /></MemoryRouter>)
+
+describe('ComposePage by WhatsApp', () => {
+  it('sends to typed numbers automatically when that is set up', async () => {
+    providers = [provider('deeplink', false), provider('simulator', true), provider('meta', true)]
+    show()
+    expect(await screen.findByText(/people who wrote to you in the last 24 hours/)).toBeInTheDocument()
+    const box = screen.getByLabelText('Other phone numbers')
+    fireEvent.change(box, { target: { value: 'Ravi <+91 98400 00001>, 98400 00001, 98400 00002' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(screen.getByText('People: 2')).toBeInTheDocument()
+    await screen.findByLabelText('Message text')
+    typeMessage('*Hello*')
+    fireEvent.click(screen.getByRole('button', { name: 'Create draft and preview' }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/api/campaigns', expect.objectContaining({
+        provider: 'meta', body: '*Hello*', extraPhones: [{ phone: '+919840000001', name: 'Ravi' }, { phone: '9840000002' }],
+      })))
+  })
+})
+
+describe('ComposePage people list for WhatsApp', () => {
+  it('lists everyone, and removes typed numbers', async () => {
+    show({ groupIds: ['g2'] })
+    expect(await screen.findByText('People: 3')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit contact Ann' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Field for Ann')).not.toBeInTheDocument()
+    const box = screen.getByLabelText('Other phone numbers')
+    fireEvent.change(box, { target: { value: 'Ravi <9840000001>' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getByText('People: 4')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Ravi from the list' }))
+    expect(screen.getByText('People: 3')).toBeInTheDocument()
+  })
+
+  it('keeps the text and formatting when switching to email and back', async () => {
+    show()
+    await screen.findByLabelText('Message text')
+    typeMessage('*Hello*')
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Email/ })).toBeEnabled())
+    fireEvent.click(screen.getByRole('radio', { name: /Email/ }))
+    await waitFor(() => expect(screen.getByLabelText('Message text')).toHaveValue('<p><strong>Hello</strong></p>'))
+    fireEvent.click(screen.getByRole('radio', { name: /WhatsApp/ }))
+    await waitFor(() => expect(screen.getByLabelText('Message text')).toHaveValue('*Hello*'))
+  })
+})
 
 describe('ComposePage by email', () => {
   it('sends the chosen To, Cc and Bcc fields', async () => {

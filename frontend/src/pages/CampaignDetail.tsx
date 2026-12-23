@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom'
 import { api, download, qs } from '../api'
 import { useAuth } from '../auth'
 import { Empty, ErrorBanner, Notice, PageHeader, Pager, Stat, StatusBadge, fmtDate, useAction, useLoad } from '../components/ui'
+import ManualSender from '../components/ManualSender'
+import { WhatsAppText } from '../components/whatsappText'
 import type { Campaign, Message, Paged } from '../types'
 import { Progress } from './Campaigns'
 
@@ -36,17 +38,10 @@ export default function CampaignDetailPage() {
     messages.reload()
   }
 
-  const confirmManual = async (m: Message, sent: boolean) => {
-    await action.run(() => api.post(`/api/messages/${m.id}/manual-confirm`, { sent }))
-    campaign.reload()
-    messages.reload()
-  }
-
   if (!c) return <ErrorBanner error={campaign.error} />
   const s = c.stats!
   const eligible = s.pending
   const byEmail = c.provider === 'email'
-  const manual = messages.data?.items.filter((m) => m.status === 'AwaitingManualSend') ?? []
 
   return (
     <>
@@ -129,38 +124,15 @@ export default function CampaignDetailPage() {
         </div>
       )}
 
-      {manual.length > 0 && (
-        <div className="card">
-          <h3>Send from WhatsApp</h3>
-          <p className="muted small">
-            Each link opens WhatsApp with the personalised text filled in. Press send in WhatsApp, then confirm here. Nothing is sent without you.
-          </p>
-          <ul className="manual-list">
-            {manual.map((m) => (
-              <li key={m.id}>
-                <div>
-                  <strong>{m.recipientName}</strong> <span className="mono small muted">{m.recipient}</span>
-                  <div className="small">{m.body}</div>
-                </div>
-                <div className="row-actions">
-                  <a className="btn btn-sm btn-primary" href={m.deepLink ?? '#'} target="_blank" rel="noreferrer">
-                    Open WhatsApp
-                  </a>
-                  {canWrite && (
-                    <>
-                      <button className="btn btn-sm" onClick={() => confirmManual(m, true)}>
-                        Mark sent
-                      </button>
-                      <button className="btn btn-sm" onClick={() => confirmManual(m, false)}>
-                        Skip
-                      </button>
-                    </>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {canWrite && s.awaitingManual > 0 && (
+        <ManualSender
+          campaignId={c.id}
+          waiting={s.awaitingManual}
+          onChanged={() => {
+            campaign.reload()
+            messages.reload()
+          }}
+        />
       )}
 
       <div className="card">
@@ -199,7 +171,7 @@ export default function CampaignDetailPage() {
                     </td>
                     {!byEmail && (
                       <td className="msg-cell">
-                        <div className="pre-wrap">{m.body}</div>
+                        <div className="pre-wrap"><WhatsAppText text={m.body} /></div>
                         {m.mediaUrl && <div className="small muted">Attachment: {m.mediaUrl.split('/').pop()}</div>}
                       </td>
                     )}

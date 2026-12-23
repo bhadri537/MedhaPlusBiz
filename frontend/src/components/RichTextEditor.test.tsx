@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { parseAddresses, textToHtml } from './emailText'
+import { parseAddresses } from './emailText'
 import RichTextEditor from './RichTextEditor'
 
 const picture = new File(['x'], 'logo.png', { type: 'image/png' })
@@ -38,9 +38,5 @@ describe('email text', () => {
     expect(parseAddresses('a@b.com, "Ravi K" <ravi@b.co.in>\nbad@, x')).toEqual({
       found: [{ email: 'a@b.com', name: undefined }, { email: 'ravi@b.co.in', name: 'Ravi K' }], wrong: ['bad@', 'x'],
     })
-  })
-
-  it('turns plain text into safe paragraphs', () => {
-    expect(textToHtml('Hi <b>\nyou\n\nBye')).toBe('<p>Hi &lt;b&gt;<br>you</p><p>Bye</p>')
   })
 })

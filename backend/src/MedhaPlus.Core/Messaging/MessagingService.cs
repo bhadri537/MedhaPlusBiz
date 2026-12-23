@@ -41,7 +41,11 @@ public record CampaignRequest(
     // Formatted text. Replaces Body, which is then worked out from it.
     string? BodyHtml = null,
     // Addresses that are not in the contact list.
-    List<ExtraRecipient>? ExtraRecipients = null);
+    List<ExtraRecipient>? ExtraRecipients = null,
+    // WhatsApp only: numbers that are not in the contact list.
+    List<ExtraPhone>? ExtraPhones = null);
+
+public record ExtraPhone(string Phone, string? Name = null);
 
 public record ExtraRecipient(string Email, string? Name = null, MailField Field = MailField.Bcc);
 
@@ -126,7 +130,8 @@ public class MessagingService(
         var contactIds = new HashSet<Guid>(req.ContactIds ?? []);
         var memberIds = await db.GroupMembers.Where(m => distributedGroupIds.Contains(m.GroupId)).Select(m => m.ContactId).ToListAsync(ct);
         contactIds.UnionWith(memberIds);
-        if (contactIds.Count == 0 && officialGroups.Count == 0) throw new ValidationException("Select at least one contact or a group with members.");
+        var extras = await ExtraPhonesAsync(req.ExtraPhones ?? [], contactIds, ct);
+        if (contactIds.Count == 0 && extras.Count == 0 && officialGroups.Count == 0) throw new ValidationException("Select a contact or a group with members, or add a phone number.");
 
         var contacts = await db.Contacts.Where(c => contactIds.Contains(c.Id)).OrderBy(c => c.Name).ToListAsync(ct);
         var campaign = new Campaign
@@ -144,8 +149,8 @@ public class MessagingService(
             CreatedBy = actor,
         };
 
-        var optedOut = await OptedOutHashesAsync(contacts.Select(c => c.PhoneHash), ct);
-        foreach (var contact in contacts)
+        var optedOut = await OptedOutHashesAsync(contacts.Concat(extras).Select(c => c.PhoneHash), ct);
+        foreach (var contact in contacts.Concat(extras))
         {
             var msg = BuildMessage(contact, bodyTemplate, template, null, campaign.MediaUrl, campaign.MediaType, provider.Name, source, campaign);
             await ApplyComplianceAsync(msg, contact, ct, optedOut);
@@ -262,6 +267,30 @@ public class MessagingService(
         return extras;
     }
 
+    /// <summary>
+    /// Checks typed-in numbers. A number that belongs to a contact is added to contactIds, so that the contact's consent and opt-out count.
+    /// The others are returned as people who are not saved. Someone chose them by typing, so they need no consent record, but the opt-out list applies.
+    /// </summary>
+    private async Task<List<Contact>> ExtraPhonesAsync(List<ExtraPhone> typed, HashSet<Guid> contactIds, CancellationToken ct)
+    {
+        if (typed.Count > 500) throw new ValidationException("Add at most 500 numbers by hand. Upload longer lists on the Contacts page.");
+        var extras = new Dictionary<string, Contact>();
+        foreach (var x in typed)
+        {
+            var phone = phones.Normalize(x.Phone) ?? throw new ValidationException($"{x.Phone} is not a valid phone number.");
+            var name = x.Name?.ReplaceLineEndings(" ").Trim() ?? "";
+            var hash = hasher.Keyed(phone);
+            extras.TryAdd(hash, new Contact { Name = name.Length > 200 ? name[..200] : name, Phone = phone, PhoneHash = hash, ConsentGiven = true });
+        }
+        var known = await db.Contacts.Where(c => extras.Keys.Contains(c.PhoneHash)).Select(c => new { c.Id, c.PhoneHash }).ToListAsync(ct);
+        foreach (var c in known)
+        {
+            contactIds.Add(c.Id);
+            extras.Remove(c.PhoneHash);
+        }
+        return extras.Values.ToList();
+    }
+
     /// <summary>Everyone gets the same email, so a placeholder needs a fallback such as {FirstName|there}.</summary>
     private static string RenderShared(string text, string part)
     {
@@ -340,11 +369,17 @@ public class MessagingService(
 
     // ---------------------------------------------------------------- user-controlled (deep link) workflow
 
-    public async Task<OutboundMessage> MarkManualAsync(Guid messageId, bool sent, CancellationToken ct = default)
+    public async Task<OutboundMessage> MarkManualAsync(Guid messageId, MessageStatus result, CancellationToken ct = default)
     {
         var m = await db.OutboundMessages.FirstOrDefaultAsync(x => x.Id == messageId, ct) ?? throw new NotFoundException("Message not found.");
         if (m.Status != MessageStatus.AwaitingManualSend) throw new ConflictException("Only messages awaiting manual sending can be confirmed.");
-        if (sent)
+        if (result == MessageStatus.Failed)
+        {
+            m.Status = MessageStatus.Failed;
+            m.FailedAt = Now;
+            m.StatusReason = "Not on WhatsApp or could not be sent (reported by user)";
+        }
+        else if (result == MessageStatus.Sent)
         {
             m.Status = MessageStatus.Sent;
             m.SentAt = Now;

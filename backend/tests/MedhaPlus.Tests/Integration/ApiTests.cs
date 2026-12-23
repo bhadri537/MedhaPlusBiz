@@ -176,10 +176,39 @@ public class ApiTests(ApiFactory factory)
         var confirmed = await Read<JsonElement>(await ext.PostAsJsonAsync($"/api/messages/{msg.GetProperty("id").GetString()}/manual-confirm", new { sent = true }));
         Assert.Equal("Sent", confirmed.GetProperty("status").GetString());
 
+        var second = await Read<JsonElement>(await ext.PostAsJsonAsync("/api/messages/send", new { contactId = contact.GetProperty("id").GetString(), body = "Second", provider = "deeplink" }));
+        await factory.DrainQueueAsync();
+        var failed = await Read<JsonElement>(await ext.PostAsJsonAsync($"/api/messages/{second.GetProperty("id").GetString()}/manual-confirm", new { sent = false, failed = true }));
+        Assert.Equal("Failed", failed.GetProperty("status").GetString());
+        Assert.Contains("Not on WhatsApp", failed.GetProperty("statusReason").GetString());
+
         // Revoked keys stop working; API keys cannot manage keys.
         Assert.Equal(HttpStatusCode.Forbidden, (await ext.GetAsync("/api/api-keys")).StatusCode);
         await admin.DeleteAsync($"/api/api-keys/{created.GetProperty("key").GetProperty("id").GetString()}");
         Assert.Equal(HttpStatusCode.Unauthorized, (await ext.GetAsync("/api/contacts")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Campaign_takes_typed_numbers()
+    {
+        var c = await factory.AdminClientAsync();
+        string known = UniquePhone(), noConsent = UniquePhone(), typed = UniquePhone();
+        await Read<JsonElement>(await c.PostAsJsonAsync("/api/contacts", new { name = "Known", phone = known, consentGiven = true }));
+        await Read<JsonElement>(await c.PostAsJsonAsync("/api/contacts", new { name = "Refused", phone = noConsent, consentGiven = false }));
+        object Campaign(params object[] extraPhones) => new { name = "Typed", body = "Hi {Name|there}", provider = "simulator", extraPhones };
+
+        // The last one is the same number written differently.
+        var made = await Read<JsonElement>(await c.PostAsJsonAsync("/api/campaigns", Campaign(new { phone = known }, new { phone = noConsent }, new { phone = typed, name = "Ravi" }, new { phone = typed[3..] })));
+        var rows = (await Read<JsonElement>(await c.GetAsync($"/api/campaigns/{made.GetProperty("id").GetString()}/messages"))).GetProperty("items").EnumerateArray()
+            .ToDictionary(m => m.GetProperty("recipient").GetString()!, m => (m.GetProperty("body").GetString(), m.GetProperty("status").GetString()));
+        Assert.Equal(3, rows.Count);
+        Assert.Equal(("Hi Known", "Pending"), rows[known]);
+        Assert.Equal("Skipped", rows[noConsent].Item2);
+        Assert.Equal(("Hi Ravi", "Pending"), rows[typed]);
+
+        var wrong = await c.PostAsJsonAsync("/api/campaigns", Campaign(new { phone = "12345" }));
+        Assert.Equal(HttpStatusCode.BadRequest, wrong.StatusCode);
+        Assert.Contains("12345 is not a valid phone number", await wrong.Content.ReadAsStringAsync());
     }
 
     [Fact]

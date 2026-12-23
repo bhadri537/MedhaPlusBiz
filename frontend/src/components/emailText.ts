@@ -1,17 +1,5 @@
 const MAX_WIDTH = 1200
 
-const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-
-/** Turns plain text, for example from a template, into paragraphs for the editor. */
-export const textToHtml = (text: string) =>
-  text
-    ? text
-        .replace(/\r/g, '')
-        .split(/\n{2,}/)
-        .map((p) => `<p>${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
-        .join('')
-    : ''
-
 export interface TypedAddress {
   email: string
   name?: string

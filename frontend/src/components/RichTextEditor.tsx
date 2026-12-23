@@ -18,6 +18,7 @@ interface Props {
 
 /** Text box with formatting. Pictures can be dropped, pasted or chosen, and are resized by dragging their corner. */
 export default function RichTextEditor({ label, initialHtml, onChange, uploadImage, onBusy }: Props) {
+  const [start] = useState(initialHtml)
   const [error, setError] = useState<string | null>(null)
   const [uploading, setUploading] = useState(0)
   const [over, setOver] = useState(false)
@@ -29,7 +30,7 @@ export default function RichTextEditor({ label, initialHtml, onChange, uploadIma
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
       Image.configure({ resize: { enabled: true, minWidth: 40, minHeight: 20, alwaysPreserveAspectRatio: true } }),
     ],
-    content: initialHtml,
+    content: start,
     shouldRerenderOnTransaction: true,
     editorProps: { attributes: { 'aria-label': label, role: 'textbox', 'aria-multiline': 'true', class: 'rich-text' } },
     onUpdate: ({ editor: e }) => onChange(e.isEmpty ? '' : e.getHTML(), e.getText()),

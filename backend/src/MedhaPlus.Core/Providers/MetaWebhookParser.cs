@@ -49,7 +49,7 @@ public static class MetaWebhookParser
                 };
                 if (id is null || status is null) continue;
                 var error = s?["errors"]?[0];
-                var errorText = error is null ? null : $"{error["code"]}: {error["title"] ?? error["message"]}";
+                var errorText = error is null ? null : MetaCloudApiProvider.Explain(int.TryParse(error["code"]?.ToString(), out var code) ? code : 0) ?? $"{error["code"]}: {error["title"] ?? error["message"]}";
                 statuses.Add(new StatusUpdate(id, status.Value, FromUnix(s?["timestamp"]), errorText));
             }
 

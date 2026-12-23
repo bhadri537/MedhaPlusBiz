@@ -44,8 +44,8 @@ function SentHistory({ initialStatus }: { initialStatus: string }) {
   const list = useLoad(() => api.get<Paged<Message>>(`/api/messages${qs({ ...filter, page, pageSize: 50 })}`), [status, query, from, to, page])
   const action = useAction()
 
-  const confirmManual = async (m: Message, sent: boolean) => {
-    await action.run(() => api.post(`/api/messages/${m.id}/manual-confirm`, { sent }))
+  const confirmManual = async (m: Message, result: 'sent' | 'failed' | 'skipped') => {
+    await action.run(() => api.post(`/api/messages/${m.id}/manual-confirm`, { sent: result === 'sent', failed: result === 'failed' }))
     list.reload()
   }
 
@@ -120,8 +120,9 @@ function SentHistory({ initialStatus }: { initialStatus: string }) {
                           </a>
                           {canWrite && (
                             <>
-                              <button className="btn btn-sm" onClick={() => confirmManual(m, true)}>Mark sent</button>
-                              <button className="btn btn-sm" onClick={() => confirmManual(m, false)}>Skip</button>
+                              <button className="btn btn-sm" onClick={() => confirmManual(m, 'sent')}>Mark sent</button>
+                              <button className="btn btn-sm" onClick={() => confirmManual(m, 'failed')}>Failed</button>
+                              <button className="btn btn-sm" onClick={() => confirmManual(m, 'skipped')}>Skip</button>
                             </>
                           )}
                         </>
