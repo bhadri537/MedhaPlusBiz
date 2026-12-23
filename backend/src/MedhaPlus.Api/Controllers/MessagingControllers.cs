@@ -7,6 +7,7 @@ using MedhaPlus.Core.Domain;
 using MedhaPlus.Core.Exports;
 using MedhaPlus.Core.Messaging;
 using MedhaPlus.Core.Providers;
+using MedhaPlus.Core.Recruitment;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -22,7 +23,7 @@ namespace MedhaPlus.Api.Controllers;
 public class CampaignsController(AppDbContext db, MessagingService messaging) : ControllerBase
 {
     public static CampaignDto ToDto(Campaign c, CampaignStats? stats) => new(c.Id, c.Name, c.Body, c.TemplateId, c.MediaUrl, c.MediaType, c.Provider, c.Status,
-        c.BatchSize, c.BatchDelaySeconds, c.ScheduledAt, c.GroupIds, c.CreatedBy, c.ApprovedBy, c.CreatedAt, c.ApprovedAt, c.CompletedAt, stats);
+        c.BatchSize, c.BatchDelaySeconds, c.ScheduledAt, c.GroupIds, c.CreatedBy, c.ApprovedBy, c.CreatedAt, c.ApprovedAt, c.CompletedAt, stats, c.Subject, c.BodyHtml);
 
     [HttpGet]
     public async Task<PagedResult<CampaignDto>> List([FromQuery] CampaignStatus? status, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
@@ -189,4 +190,8 @@ public class ProvidersController(ProviderRegistry registry, IOptions<MessagingOp
     public List<ProviderDto> List() => registry.All
         .Select(p => new ProviderDto(p.Name, p.DisplayName, p.IsConfigured, p.Name.Equals(options.Value.DefaultProvider, StringComparison.OrdinalIgnoreCase), p.Capabilities))
         .OrderByDescending(p => p.IsDefault).ToList();
+
+    /// <summary>Whether campaigns can be sent by email (provider "email"), and from which address.</summary>
+    [HttpGet("email")]
+    public EmailStatusDto Email([FromServices] IOptions<EmailOptions> email) => new(email.Value.IsConfigured, email.Value.FromAddress, EmailCampaignService.MaxPerEmail);
 }

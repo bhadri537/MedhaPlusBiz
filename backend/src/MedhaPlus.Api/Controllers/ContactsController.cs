@@ -217,8 +217,9 @@ public class ContactsController(AppDbContext db, IPhoneNormalizer phones, IHashe
     {
         if (groupIds is null) return;
         var current = await db.GroupMembers.Where(m => m.ContactId == c.Id).ToListAsync(ct);
-        db.GroupMembers.RemoveRange(current.Where(m => !groupIds.Contains(m.GroupId)));
-        var valid = await db.Groups.Where(g => groupIds.Contains(g.Id)).Select(g => g.Id).ToListAsync(ct);
+        // A mail or phone group no longer fits when the email address or phone number became invalid.
+        var valid = (await db.Groups.AsNoTracking().Where(g => groupIds.Contains(g.Id)).ToListAsync(ct)).Where(g => AutoGroupService.Accepts(g.AutoRule, c)).Select(g => g.Id).ToList();
+        db.GroupMembers.RemoveRange(current.Where(m => !valid.Contains(m.GroupId)));
         foreach (var gid in valid.Except(current.Select(m => m.GroupId)))
             db.GroupMembers.Add(new GroupMember { GroupId = gid, ContactId = c.Id, InviteStatus = InviteStatus.Joined });
         await db.SaveChangesAsync(ct);

@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
+using MedhaPlus.Core.Domain;
 using Microsoft.Extensions.Options;
 using MimeKit;
 
@@ -29,6 +30,18 @@ public class EmailOptions
 
 public record EmailMessage(string To, string ToName, string Subject, string Text, string UnsubscribeUrl);
 
+public record EmailRecipient(string Address, string Name, MailField Field);
+
+/// <summary>One email for several people. UnsubscribeUrl belongs to one person, so it is only set when there is a single recipient.</summary>
+public record SharedEmail(IReadOnlyList<EmailRecipient> Recipients, string Subject, string Text, string? UnsubscribeUrl, string? AttachmentPath,
+    string? Html = null, IReadOnlyList<InlineImage>? Images = null);
+
+/// <summary>A picture that is part of the email. The HTML shows it with src="cid:ContentId".</summary>
+public record InlineImage(string ContentId, string Path);
+
+/// <summary>Refused holds the addresses that the email service rejected while it accepted the email for the others.</summary>
+public record SharedEmailResult(EmailResult Result, IReadOnlyDictionary<string, EmailResult> Refused);
+
 public enum EmailOutcome { Accepted, InvalidAddress, TemporaryFailure, PermanentFailure }
 
 public record EmailResult(EmailOutcome Outcome, string? MessageId, string? Error);
@@ -36,6 +49,7 @@ public record EmailResult(EmailOutcome Outcome, string? MessageId, string? Error
 public interface IEmailSender
 {
     Task<EmailResult> SendAsync(EmailMessage message, CancellationToken ct);
+    Task<SharedEmailResult> SendSharedAsync(SharedEmail message, CancellationToken ct);
 }
 
 /// <summary>Sends through any SMTP service (Hostinger, Gmail, Zoho, Brevo, Amazon SES...).</summary>
@@ -52,8 +66,36 @@ public partial class SmtpEmailSender(IOptions<EmailOptions> options) : IEmailSen
     public async Task<EmailResult> SendAsync(EmailMessage message, CancellationToken ct)
     {
         if (!_opt.IsConfigured) return new EmailResult(EmailOutcome.PermanentFailure, null, "Email is not set up on the server.");
-        var mime = Build(message);
         using var smtp = new SmtpClient { Timeout = 30_000 };
+        return await DeliverAsync(smtp, new SmtpSendRequest(Build(message)), ct);
+    }
+
+    public async Task<SharedEmailResult> SendSharedAsync(SharedEmail message, CancellationToken ct)
+    {
+        if (!_opt.IsConfigured) return new SharedEmailResult(new EmailResult(EmailOutcome.PermanentFailure, null, "Email is not set up on the server."), new Dictionary<string, EmailResult>());
+        using var smtp = new SmtpClient { Timeout = message.AttachmentPath is null && message.Images is not { Count: > 0 } ? 30_000 : 120_000 };
+        using var mime = BuildShared(message);
+        // The recipients are passed separately, so hidden (Bcc) addresses never appear in the email itself.
+        var request = new TolerantSendRequest(mime, mime.From.Mailboxes.First(), message.Recipients.Select(r => new MailboxAddress(r.Name, r.Address)));
+        var result = await DeliverAsync(smtp, request, ct);
+        return new SharedEmailResult(result, request.Refused);
+    }
+
+    /// <summary>Remembers refused addresses and carries on, so that one wrong address does not stop the email for everyone.</summary>
+    private sealed class TolerantSendRequest(MimeMessage message, MailboxAddress sender, IEnumerable<MailboxAddress> recipients) : SmtpSendRequest(message, sender, recipients)
+    {
+        public Dictionary<string, EmailResult> Refused { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public override void OnRecipientNotAccepted(MailboxAddress recipient, SmtpResponse response) =>
+            Refused[recipient.Address] = Refusal((int)response.StatusCode, response.ResponseText, true);
+    }
+
+    private static EmailResult Refusal(int code, string text, bool aboutRecipient) => new(
+        code is >= 400 and < 500 ? EmailOutcome.TemporaryFailure
+        : aboutRecipient && IsUnknownAddress(code, text) ? EmailOutcome.InvalidAddress : EmailOutcome.PermanentFailure, null, $"{code} {text}");
+
+    private async Task<EmailResult> DeliverAsync(SmtpClient smtp, SmtpSendRequest request, CancellationToken ct)
+    {
         var accepted = false;
         try
         {
@@ -61,23 +103,19 @@ public partial class SmtpEmailSender(IOptions<EmailOptions> options) : IEmailSen
                 : _opt.Port == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls;
             await smtp.ConnectAsync(_opt.Host!, _opt.Port, security, ct);
             if (!string.IsNullOrEmpty(_opt.Username)) await smtp.AuthenticateAsync(_opt.Username, _opt.Password ?? "", ct);
-            await smtp.SendAsync(mime, ct);
+            await smtp.SendAsync(request, ct);
             accepted = true;
             await smtp.DisconnectAsync(true, ct);
-            return new EmailResult(EmailOutcome.Accepted, mime.MessageId, null);
+            return new EmailResult(EmailOutcome.Accepted, request.Message.MessageId, null);
         }
         catch (Exception) when (accepted)
         {
             // The server already took the message; a failed goodbye must not cause a second copy.
-            return new EmailResult(EmailOutcome.Accepted, mime.MessageId, null);
+            return new EmailResult(EmailOutcome.Accepted, request.Message.MessageId, null);
         }
         catch (SmtpCommandException ex)
         {
-            var code = (int)ex.StatusCode;
-            var error = $"{code} {ex.Message}";
-            if (code is >= 400 and < 500) return new EmailResult(EmailOutcome.TemporaryFailure, null, error);
-            return new EmailResult(ex.ErrorCode == SmtpErrorCode.RecipientNotAccepted && IsUnknownAddress(code, ex.Message)
-                ? EmailOutcome.InvalidAddress : EmailOutcome.PermanentFailure, null, error);
+            return Refusal((int)ex.StatusCode, ex.Message, ex.ErrorCode == SmtpErrorCode.RecipientNotAccepted);
         }
         catch (AuthenticationException ex)
         {
@@ -100,14 +138,54 @@ public partial class SmtpEmailSender(IOptions<EmailOptions> options) : IEmailSen
     internal static bool IsUnknownAddress(int code, string text) =>
         EnhancedCodeRegex().Match(text) is { Success: true } m ? m.Groups[1].Value == "1" : code is 550 or 551 or 553;
 
-    private MimeMessage Build(EmailMessage m)
+    private MimeMessage NewMime(string subject)
     {
         var mime = new MimeMessage();
         mime.From.Add(new MailboxAddress(_opt.FromName, _opt.FromAddress!));
-        mime.To.Add(new MailboxAddress(m.ToName, m.To));
         if (!string.IsNullOrWhiteSpace(_opt.ReplyTo)) mime.ReplyTo.Add(MailboxAddress.Parse(_opt.ReplyTo));
-        mime.Subject = m.Subject;
+        mime.Subject = subject;
         mime.MessageId = $"{Guid.NewGuid():N}@{_opt.FromAddress!.Split('@')[^1]}";
+        return mime;
+    }
+
+    private MimeMessage BuildShared(SharedEmail m)
+    {
+        var mime = NewMime(m.Subject);
+        foreach (var r in m.Recipients.Where(r => r.Field != MailField.Bcc))
+            (r.Field == MailField.To ? mime.To : mime.Cc).Add(new MailboxAddress(r.Name, r.Address));
+        // The usual way to address an email when everyone is hidden.
+        if (mime.To.Count == 0 && mime.Cc.Count == 0) mime.To.Add(new GroupAddress("undisclosed-recipients"));
+
+        // A shared email cannot hold a personal link: anyone could use it to unsubscribe somebody else.
+        var replyTo = mime.ReplyTo.Mailboxes.FirstOrDefault()?.Address ?? _opt.FromAddress!;
+        mime.Headers.Add("List-Unsubscribe", m.UnsubscribeUrl is null ? $"<mailto:{replyTo}?subject=Unsubscribe>" : $"<{m.UnsubscribeUrl}>");
+        if (m.UnsubscribeUrl is not null) mime.Headers.Add("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
+        var footer = m.UnsubscribeUrl is null ? $"Don't want these emails? Write to {replyTo} with the subject \"Unsubscribe\"." : $"Don't want these emails? Unsubscribe: {m.UnsubscribeUrl}";
+        var body = new BodyBuilder
+        {
+            TextBody = $"{m.Text}\n\n--\n{footer}\n",
+            HtmlBody = $"""
+                <div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#191919;max-width:600px">
+                {m.Html ?? ToHtml(m.Text)}
+                <p style="font-size:12px;color:#5c6166;margin-top:28px">{ToHtml(footer)}</p>
+                </div>
+                """,
+        };
+        foreach (var image in m.Images ?? [])
+        {
+            var part = body.LinkedResources.Add(Path.GetFileName(image.Path), File.ReadAllBytes(image.Path), ContentType.Parse(MimeTypes.GetMimeType(image.Path)));
+            part.ContentId = image.ContentId;
+        }
+        if (m.AttachmentPath is not null)
+            body.Attachments.Add("attachment" + Path.GetExtension(m.AttachmentPath), File.ReadAllBytes(m.AttachmentPath), ContentType.Parse(MimeTypes.GetMimeType(m.AttachmentPath)));
+        mime.Body = body.ToMessageBody();
+        return mime;
+    }
+
+    private MimeMessage Build(EmailMessage m)
+    {
+        var mime = NewMime(m.Subject);
+        mime.To.Add(new MailboxAddress(m.ToName, m.To));
         mime.Headers.Add("List-Unsubscribe", $"<{m.UnsubscribeUrl}>");
         mime.Headers.Add("List-Unsubscribe-Post", "List-Unsubscribe=One-Click");
         mime.Body = new BodyBuilder

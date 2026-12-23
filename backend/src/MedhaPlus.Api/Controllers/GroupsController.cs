@@ -20,13 +20,15 @@ public class GroupsController(AppDbContext db, GroupService groups, MessagingSer
     [HttpGet]
     public async Task<List<GroupDto>> List(CancellationToken ct) =>
         await db.Groups.AsNoTracking().OrderBy(g => g.Name)
-            .Select(g => new GroupDto(g.Id, g.Name, g.Description, g.Type, g.ExternalGroupId, g.InviteLink, g.JoinApprovalRequired, g.Members.Count, g.CreatedAt, g.AutoRule != null))
+            .Select(g => new GroupDto(g.Id, g.Name, g.Description, g.Type, g.ExternalGroupId, g.InviteLink, g.JoinApprovalRequired, g.Members.Count, g.CreatedAt, g.AutoRule != null,
+                AutoGroupService.ChannelOf(g.AutoRule), AutoGroupService.CategoryOf(g.AutoRule)))
             .ToListAsync(ct);
 
     [HttpGet("{id:guid}")]
     public async Task<GroupDto> Get(Guid id, CancellationToken ct) =>
         await db.Groups.AsNoTracking().Where(g => g.Id == id)
-            .Select(g => new GroupDto(g.Id, g.Name, g.Description, g.Type, g.ExternalGroupId, g.InviteLink, g.JoinApprovalRequired, g.Members.Count, g.CreatedAt, g.AutoRule != null))
+            .Select(g => new GroupDto(g.Id, g.Name, g.Description, g.Type, g.ExternalGroupId, g.InviteLink, g.JoinApprovalRequired, g.Members.Count, g.CreatedAt, g.AutoRule != null,
+                AutoGroupService.ChannelOf(g.AutoRule), AutoGroupService.CategoryOf(g.AutoRule)))
             .FirstOrDefaultAsync(ct) ?? throw new NotFoundException("Group not found.");
 
     /// <summary>
@@ -45,7 +47,7 @@ public class GroupsController(AppDbContext db, GroupService groups, MessagingSer
     [HttpGet("automatic")]
     public Task<AutoGroupResult> PreviewAutomatic([FromServices] AutoGroupService auto, CancellationToken ct) => auto.RunAsync(false, ct);
 
-    /// <summary>Creates or updates the automatic groups. Each contact is placed in the most specific group of city, class and subject.</summary>
+    /// <summary>Creates or updates the automatic groups. Mail and phone groups are made separately, by city, school class and degree.</summary>
     [HttpPost("automatic")]
     [Authorize(Policy = Policies.Write)]
     public Task<AutoGroupResult> ApplyAutomatic([FromServices] AutoGroupService auto, CancellationToken ct) => auto.RunAsync(true, ct);
@@ -72,7 +74,7 @@ public class GroupsController(AppDbContext db, GroupService groups, MessagingSer
     {
         var members = await db.GroupMembers.AsNoTracking().Include(m => m.Contact).Where(m => m.GroupId == id).ToListAsync(ct);
         return members.OrderBy(m => m.Contact!.Name)
-            .Select(m => new GroupMemberDto(m.ContactId, m.Contact!.Name, m.Contact.Phone, m.Contact.City, m.Contact.ConsentGiven, m.Contact.OptedOutAt, m.InviteStatus, m.AddedAt))
+            .Select(m => new GroupMemberDto(m.ContactId, m.Contact!.Name, m.Contact.Phone, m.Contact.City, m.Contact.ConsentGiven, m.Contact.OptedOutAt, m.InviteStatus, m.AddedAt, m.Contact.Email, AutoGroupService.HasValidMail(m.Contact)))
             .ToList();
     }
 

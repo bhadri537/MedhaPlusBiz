@@ -47,6 +47,15 @@ describe('ContactsPage', () => {
     expect(localStorage.getItem('medhaplus.contactColumns')).toContain('custom:KeySkills')
   })
 
+  it('ticks consent for new contacts but keeps what is recorded for existing ones', async () => {
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText(/has agreed to receive messages/)).not.toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: /Add contact/ }))
+    expect(screen.getByLabelText(/has agreed to receive messages/)).toBeChecked()
+  })
+
   it('filters by status and city', async () => {
     show()
     await screen.findByText('Test Person')

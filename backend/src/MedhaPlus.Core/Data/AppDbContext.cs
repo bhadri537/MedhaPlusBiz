@@ -107,6 +107,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IFieldEncrypto
         {
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
             e.Property(x => x.Provider).HasMaxLength(32);
+            e.Property(x => x.Subject).HasMaxLength(300);
             e.HasIndex(x => x.CreatedAt);
         });
 
@@ -114,6 +115,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IFieldEncrypto
         {
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
             e.Property(x => x.Recipient).HasConversion(encrypted);
+            e.Property(x => x.MailField).HasConversion<string>().HasMaxLength(8);
             e.Property(x => x.Provider).HasMaxLength(32);
             e.HasOne(x => x.Campaign).WithMany(c => c.Messages).HasForeignKey(x => x.CampaignId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });

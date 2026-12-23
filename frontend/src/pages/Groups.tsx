@@ -3,7 +3,22 @@ import { useNavigate } from 'react-router-dom'
 import { api, qs } from '../api'
 import { useAuth } from '../auth'
 import { Empty, ErrorBanner, Field, Modal, Notice, PageHeader, StatusBadge, useAction, useLoad } from '../components/ui'
-import type { AutoGroupResult, Contact, Group, GroupMember, GroupType, Paged, Provider } from '../types'
+import type { AutoGroupResult, Contact, Group, GroupCategory, GroupChannel, GroupMember, GroupType, Paged, Provider } from '../types'
+
+const CATEGORIES: { key: GroupCategory; label: string }[] = [
+  { key: 'City', label: 'City' },
+  { key: 'SchoolClass', label: 'School class' },
+  { key: 'Degree', label: 'Degree' },
+]
+const categoryLabel = (key?: GroupCategory | null) => CATEGORIES.find((c) => c.key === key)?.label
+
+/** Every word has to appear somewhere in the text, in any order. */
+const matches = (search: string, text: string) => search.toLowerCase().split(/\s+/).every((w) => text.toLowerCase().includes(w))
+
+function kindLabel(g: Group) {
+  if (g.channel) return `${g.channel} group · ${categoryLabel(g.category)}`
+  return g.isAutomatic ? 'Automatic' : g.type === 'AppManaged' ? 'App-managed' : 'WhatsApp group'
+}
 
 export default function GroupsPage() {
   const { canWrite } = useAuth()
@@ -13,7 +28,13 @@ export default function GroupsPage() {
   const [creating, setCreating] = useState(false)
   const [automatic, setAutomatic] = useState(false)
   const [version, setVersion] = useState(0)
-  const selected = groups.data?.find((g) => g.id === selectedId) ?? groups.data?.[0] ?? null
+  const [search, setSearch] = useState('')
+  const [kind, setKind] = useState('')
+  const shown = (groups.data ?? [])
+    .filter((g) => !kind || (kind === 'Own' ? !g.isAutomatic : g.channel === kind))
+    .filter((g) => matches(search, `${g.name} ${kindLabel(g)}`))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+  const selected = groups.data?.find((g) => g.id === selectedId) ?? shown[0] ?? null
 
   return (
     <>
@@ -36,14 +57,23 @@ export default function GroupsPage() {
       <ErrorBanner error={groups.error} />
       <div className="split">
         <div className="card list-pane">
-          {groups.data?.length === 0 && <Empty>No groups yet.</Empty>}
+          <div className="group-search">
+            <input type="search" aria-label="Search groups" placeholder="Search groups" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <select aria-label="Type of group" value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="">All groups</option>
+              <option value="Mail">Mail groups</option>
+              <option value="Phone">Phone groups</option>
+              <option value="Own">Created by you</option>
+            </select>
+          </div>
+          {groups.data && shown.length === 0 && <Empty>{groups.data.length === 0 ? 'No groups yet.' : 'No matching groups.'}</Empty>}
           <ul className="select-list">
-            {groups.data?.map((g) => (
+            {shown.map((g) => (
               <li key={g.id}>
                 <button className={selected?.id === g.id ? 'active' : ''} onClick={() => setSelectedId(g.id)}>
                   <span>{g.name}</span>
                   <span className="muted small">
-                    {g.memberCount} members · {g.isAutomatic ? 'Automatic' : g.type === 'AppManaged' ? 'App-managed' : 'WhatsApp group'}
+                    {g.memberCount} members · {kindLabel(g)}
                   </span>
                 </button>
               </li>
@@ -56,7 +86,7 @@ export default function GroupsPage() {
             group={selected}
             canWrite={canWrite}
             onChanged={groups.reload}
-            onSend={() => navigate('/send', { state: { groupIds: [selected.id] } })}
+            onSend={() => navigate('/send', { state: { groupIds: [selected.id], channel: selected.channel === 'Mail' ? 'Email' : 'WhatsApp' } })}
           />
         )}
       </div>
@@ -88,6 +118,7 @@ function GroupDetail({ group, canWrite, onChanged, onSend }: { group: Group; can
   const members = useLoad(() => api.get<GroupMember[]>(`/api/groups/${group.id}/members`), [group.id])
   const [adding, setAdding] = useState(false)
   const [invite, setInvite] = useState(false)
+  const [editing, setEditing] = useState(false)
   const action = useAction()
 
   const remove = async (contactId: string) => {
@@ -116,10 +147,13 @@ function GroupDetail({ group, canWrite, onChanged, onSend }: { group: Group; can
         {canWrite && (
           <div className="actions">
             <button className="btn btn-primary" onClick={onSend} disabled={group.memberCount === 0 && group.type === 'AppManaged'}>
-              Send message
+              {group.channel === 'Mail' ? 'Send email' : 'Send message'}
             </button>
             <button className="btn" onClick={() => setAdding(true)}>
               Add members
+            </button>
+            <button className="btn" onClick={() => setEditing(true)}>
+              Edit
             </button>
             <button className="btn btn-danger" onClick={del}>
               Delete
@@ -160,7 +194,7 @@ function GroupDetail({ group, canWrite, onChanged, onSend }: { group: Group; can
             <thead>
               <tr>
                 <th>Name</th>
-                <th>Phone</th>
+                <th>{group.channel === 'Mail' ? 'Email' : 'Phone'}</th>
                 <th className="hide-sm">City</th>
                 <th>Consent</th>
                 {group.type === 'WhatsAppGroup' && <th>Invite</th>}
@@ -171,7 +205,7 @@ function GroupDetail({ group, canWrite, onChanged, onSend }: { group: Group; can
               {members.data?.map((m) => (
                 <tr key={m.contactId} className={m.optedOutAt ? 'row-muted' : ''}>
                   <td>{m.name}</td>
-                  <td className="mono">{m.phone}</td>
+                  <td className={group.channel === 'Mail' ? '' : 'mono'}>{group.channel === 'Mail' ? m.email : m.phone}</td>
                   <td className="hide-sm">{m.city ?? '—'}</td>
                   <td>
                     {m.optedOutAt ? <span className="badge badge-bad">Opted out</span> : m.consentGiven ? <span className="badge badge-good">Yes</span> : <span className="badge badge-warn">No</span>}
@@ -197,10 +231,21 @@ function GroupDetail({ group, canWrite, onChanged, onSend }: { group: Group; can
       {adding && (
         <ContactPicker
           exclude={new Set(members.data?.map((m) => m.contactId))}
+          channel={group.channel}
           onClose={() => setAdding(false)}
           onPick={async (ids) => {
             await action.run(() => api.post(`/api/groups/${group.id}/members`, { ids }))
             setAdding(false)
+            members.reload()
+            onChanged()
+          }}
+        />
+      )}
+      {editing && (
+        <EditGroup
+          group={group}
+          onClose={() => setEditing(false)}
+          onChanged={() => {
             members.reload()
             onChanged()
           }}
@@ -211,12 +256,99 @@ function GroupDetail({ group, canWrite, onChanged, onSend }: { group: Group; can
   )
 }
 
-export function ContactPicker({ exclude, onClose, onPick }: { exclude?: Set<string>; onClose: () => void; onPick: (ids: string[]) => void }) {
+/** Changes the name, description and members of a group. Members are saved at once; the name and description with Save. */
+export function EditGroup({ group, onClose, onChanged }: { group: Group; onClose: () => void; onChanged: () => void }) {
+  const members = useLoad(() => api.get<GroupMember[]>(`/api/groups/${group.id}/members`), [group.id])
+  const [name, setName] = useState(group.name)
+  const [description, setDescription] = useState(group.description ?? '')
+  const [search, setSearch] = useState('')
+  const [adding, setAdding] = useState(false)
+  const { busy, error, run } = useAction()
+
+  const change = async (request: () => Promise<unknown>) => {
+    await run(request)
+    members.reload()
+    onChanged()
+  }
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!group.isAutomatic && !(await run(() => api.put<Group>(`/api/groups/${group.id}`, { name, description })))) return
+    onChanged()
+    onClose()
+  }
+
+  if (adding)
+    return (
+      <ContactPicker
+        exclude={new Set(members.data?.map((m) => m.contactId))}
+        channel={group.channel}
+        onClose={() => setAdding(false)}
+        onPick={(ids) => {
+          setAdding(false)
+          void change(() => api.post(`/api/groups/${group.id}/members`, { ids }))
+        }}
+      />
+    )
+  const shown = members.data?.filter((m) => matches(search, `${m.name} ${m.email ?? ''} ${m.phone}`)) ?? []
+  return (
+    <Modal title={`Edit ${group.name}`} onClose={onClose}>
+      <ErrorBanner error={members.error || error} />
+      <form className="form" id="edit-group" onSubmit={save}>
+        {group.isAutomatic ? (
+          <Notice>This is an automatic group. Changes to its members last until the automatic groups are updated again. Its name can't be changed.</Notice>
+        ) : (
+          <>
+            <Field label="Name">
+              <input value={name} maxLength={200} onChange={(e) => setName(e.target.value)} required />
+            </Field>
+            <Field label="Description">
+              <input value={description} onChange={(e) => setDescription(e.target.value)} />
+            </Field>
+          </>
+        )}
+      </form>
+      <div className="field">
+        <span className="field-label">Members ({members.data?.length ?? 0})</span>
+        <div className="inline">
+          <input type="search" aria-label="Search members" placeholder="Search members" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <button type="button" className="btn btn-sm" onClick={() => setAdding(true)}>
+            Add members
+          </button>
+        </div>
+        <div className="picker mail-people">
+          {shown.map((m) => (
+            <div key={m.contactId} className="picker-row">
+              <span>{m.name}</span>
+              <span className="muted small mail-address">{group.channel === 'Mail' ? m.email : group.channel === 'Phone' ? m.phone : [m.phone, m.email].filter(Boolean).join(' · ')}</span>
+              <button type="button" className="btn btn-sm" disabled={busy} aria-label={`Remove ${m.name}`} onClick={() => change(() => api.del(`/api/groups/${group.id}/members/${m.contactId}`))}>
+                Remove
+              </button>
+            </div>
+          ))}
+          {members.data && shown.length === 0 && <Empty>{members.data.length === 0 ? 'No members yet.' : 'No matching members.'}</Empty>}
+        </div>
+      </div>
+      <div className="form-actions">
+        <button type="button" className="btn" onClick={onClose}>
+          {group.isAutomatic ? 'Close' : 'Cancel'}
+        </button>
+        {!group.isAutomatic && (
+          <button className="btn btn-primary" form="edit-group" disabled={busy}>
+            Save
+          </button>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
+export function ContactPicker({ exclude, channel, onClose, onPick }: { exclude?: Set<string>; channel?: GroupChannel | null; onClose: () => void; onPick: (ids: string[]) => void }) {
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const list = useLoad(() => api.get<Paged<Contact>>(`/api/contacts${qs({ search: query, pageSize: 100 })}`), [query])
-  const items = list.data?.items.filter((c) => !exclude?.has(c.id)) ?? []
+  const fits = (c: Contact) => (channel === 'Mail' ? !!c.email && !c.emailIssue : channel === 'Phone' ? !c.phoneIssue : true)
+  const items = list.data?.items.filter((c) => !exclude?.has(c.id) && fits(c)) ?? []
   return (
     <Modal title="Select contacts" onClose={onClose}>
       <form className="filters" onSubmit={(e) => { e.preventDefault(); setQuery(search) }}>
@@ -242,7 +374,7 @@ export function ContactPicker({ exclude, onClose, onPick }: { exclude?: Set<stri
               }
             />
             <span>{c.name}</span>
-            <span className="muted mono small">{c.phone}</span>
+            <span className="muted mono small">{channel === 'Mail' ? c.email : c.phone}</span>
             {c.optedOutAt && <span className="badge badge-bad">Opted out</span>}
           </label>
         ))}
@@ -262,46 +394,79 @@ export function ContactPicker({ exclude, onClose, onPick }: { exclude?: Set<stri
 
 function AutomaticGroups({ onClose, onApplied }: { onClose: () => void; onApplied: () => void }) {
   const plan = useLoad(() => api.get<AutoGroupResult>('/api/groups/automatic'))
+  const [channel, setChannel] = useState<GroupChannel>('Mail')
+  const [search, setSearch] = useState('')
   const { busy, error, run } = useAction()
   const apply = async () => {
     if (await run(() => api.post<AutoGroupResult>('/api/groups/automatic'))) onApplied()
   }
+  const all = plan.data?.groups ?? []
+  const shown = all.filter((g) => g.channel === channel && matches(search, `${g.name} ${categoryLabel(g.category)}`))
   return (
-    <Modal title="Automatic groups" onClose={onClose}>
+    <Modal title="Automatic groups" onClose={onClose} wide movable>
       <p className="muted">
-        Each contact is placed in one group: the most specific combination of city, class and subject that enough contacts share. Small places are
-        combined by state. Updating replaces any changes made by hand to these groups. Groups you created yourself stay as they are.
+        Contacts with a valid email address go into mail groups, and contacts with a valid phone number into phone groups. Both are made by city, school
+        class and degree. Small cities are combined by state. Updating replaces any changes made by hand to these groups. Groups you created yourself stay
+        as they are.
       </p>
       <ErrorBanner error={plan.error || error} />
-      {plan.data?.groups.length === 0 && <Empty>Add contacts first.</Empty>}
-      {plan.data && plan.data.groups.length > 0 && (
-        <div className="table-wrap">
-          <table className="table compact">
-            <thead>
-              <tr>
-                <th>Group</th>
-                <th className="num">Contacts</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {plan.data.groups.map((g) => (
-                <tr key={g.name}>
-                  <td>{g.name}</td>
-                  <td className="num">{g.members}</td>
-                  <td>{g.isNew && <span className="badge badge-info">New</span>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {plan.data && (
+        <>
+          <div className="tabs" role="tablist">
+            {(['Mail', 'Phone'] as const).map((c) => (
+              <button key={c} role="tab" aria-selected={channel === c} className={channel === c ? 'active' : ''} onClick={() => setChannel(c)}>
+                {c} groups ({all.filter((g) => g.channel === c).length})
+              </button>
+            ))}
+          </div>
+          <input type="search" aria-label="Search automatic groups" placeholder="Search by city, class or degree" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <div className="modal-scroll">
+            {shown.length === 0 ? (
+              <Empty>
+                {search ? 'No matching groups.' : `No contacts have a valid ${channel === 'Mail' ? 'email address' : 'phone number'} yet.`}
+              </Empty>
+            ) : (
+              <table className="table compact">
+                <thead>
+                  <tr>
+                    <th>Group</th>
+                    <th className="num">Contacts</th>
+                    <th />
+                  </tr>
+                </thead>
+                {CATEGORIES.map(({ key, label }) => {
+                  const rows = shown.filter((g) => g.category === key)
+                  return (
+                    rows.length > 0 && (
+                      <tbody key={key}>
+                        <tr className="group-section">
+                          <td colSpan={3}>{label}</td>
+                        </tr>
+                        {rows.map((g) => (
+                          <tr key={g.name}>
+                            <td title={g.description}>{g.name}</td>
+                            <td className="num">{g.members}</td>
+                            <td>{g.isNew && <span className="badge badge-info">New</span>}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    )
+                  )
+                })}
+              </table>
+            )}
+          </div>
+          <p className="muted small">
+            {plan.data.mailContacts} of {plan.data.contacts} contacts have a valid email address and {plan.data.phoneContacts} have a valid phone number.
+          </p>
+        </>
       )}
       {plan.data && plan.data.removed.length > 0 && <Notice kind="warn">No longer needed and will be deleted: {plan.data.removed.join(', ')}</Notice>}
       <div className="form-actions">
         <button className="btn" onClick={onClose}>
           Cancel
         </button>
-        <button className="btn btn-primary" disabled={busy || !plan.data?.groups.length} onClick={apply}>
+        <button className="btn btn-primary" disabled={busy || (all.length === 0 && !plan.data?.removed.length)} onClick={apply}>
           {busy ? 'Updating…' : 'Create or update groups'}
         </button>
       </div>
@@ -309,7 +474,7 @@ function AutomaticGroups({ onClose, onApplied }: { onClose: () => void; onApplie
   )
 }
 
-function CreateGroup({ onClose, onCreated }: { onClose: () => void; onCreated: (g: Group) => void }) {
+export function CreateGroup({ onClose, onCreated }: { onClose: () => void; onCreated: (g: Group) => void }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [type, setType] = useState<GroupType>('AppManaged')

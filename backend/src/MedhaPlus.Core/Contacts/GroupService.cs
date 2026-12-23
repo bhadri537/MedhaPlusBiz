@@ -32,7 +32,7 @@ public class GroupService(AppDbContext db, IWhatsAppGroupProvider groupProvider)
     {
         var group = await db.Groups.FirstOrDefaultAsync(g => g.Id == groupId, ct) ?? throw new NotFoundException("Group not found.");
         var ids = contactIds.Distinct().ToList();
-        var valid = await db.Contacts.Where(c => ids.Contains(c.Id)).Select(c => c.Id).ToListAsync(ct);
+        var valid = (await db.Contacts.AsNoTracking().Where(c => ids.Contains(c.Id)).ToListAsync(ct)).Where(c => AutoGroupService.Accepts(group.AutoRule, c)).Select(c => c.Id).ToList();
         var existing = await db.GroupMembers.Where(m => m.GroupId == groupId).Select(m => m.ContactId).ToListAsync(ct);
         var toAdd = valid.Except(existing).ToList();
         foreach (var id in toAdd)

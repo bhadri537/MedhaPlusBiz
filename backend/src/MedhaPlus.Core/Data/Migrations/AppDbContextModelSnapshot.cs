@@ -157,6 +157,9 @@ namespace MedhaPlus.Core.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("BodyHtml")
+                        .HasColumnType("text");
+
                     b.Property<DateTime?>("CompletedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -192,6 +195,10 @@ namespace MedhaPlus.Core.Data.Migrations
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Subject")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
 
                     b.Property<Guid?>("TemplateId")
                         .HasColumnType("uuid");
@@ -685,6 +692,13 @@ namespace MedhaPlus.Core.Data.Migrations
 
                     b.Property<DateTime?>("LockedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("MailBatch")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MailField")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
 
                     b.Property<string>("MediaType")
                         .HasColumnType("text");

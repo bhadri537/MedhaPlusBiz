@@ -137,7 +137,7 @@ public class ContactGroup
     public string? ExternalGroupId { get; set; }
     public string? InviteLink { get; set; }
     public bool JoinApprovalRequired { get; set; }
-    /// <summary>Set on groups that the app creates from city, class and subject. Null for groups that people create.</summary>
+    /// <summary>Set on groups that the app creates from city, school class and degree, e.g. "mail:city:guntur". Null for groups that people create.</summary>
     public string? AutoRule { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public List<GroupMember> Members { get; set; } = [];
@@ -158,7 +158,7 @@ public class MessageTemplate
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Body { get; set; } = "";
-    /// <summary>Email templates are only used for tutor recruitment.</summary>
+    /// <summary>Email templates are used for tutor recruitment and for email campaigns.</summary>
     public RecruitmentChannel Channel { get; set; } = RecruitmentChannel.WhatsApp;
     /// <summary>Email templates only.</summary>
     public string? Subject { get; set; }
@@ -174,11 +174,18 @@ public class MessageTemplate
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
+/// <summary>Where a person is listed in an email. People in To and Cc see each other's addresses; people in Bcc are hidden.</summary>
+public enum MailField { To, Cc, Bcc }
+
 public class Campaign
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Body { get; set; } = "";
+    /// <summary>Email campaigns only.</summary>
+    public string? Subject { get; set; }
+    /// <summary>Formatted text of an email campaign, already cleaned. Body holds the same text without formatting.</summary>
+    public string? BodyHtml { get; set; }
     public Guid? TemplateId { get; set; }
     public string? MediaUrl { get; set; }
     public string? MediaType { get; set; }
@@ -201,11 +208,16 @@ public class OutboundMessage
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid? CampaignId { get; set; }
     public Campaign? Campaign { get; set; }
+    /// <summary>Null for WhatsApp groups and for email addresses that were typed in.</summary>
     public Guid? ContactId { get; set; }
     public Guid? GroupId { get; set; }
     public string RecipientName { get; set; } = "";
-    /// <summary>E.164 phone (or Meta group id for WhatsApp groups). Encrypted at rest.</summary>
+    /// <summary>E.164 phone, email address, or Meta group id for WhatsApp groups. Encrypted at rest.</summary>
     public string Recipient { get; set; } = "";
+    /// <summary>Email only.</summary>
+    public MailField? MailField { get; set; }
+    /// <summary>Email only. Messages of a campaign with the same number go out together as one email.</summary>
+    public int? MailBatch { get; set; }
     public string Body { get; set; } = "";
     public string? MediaUrl { get; set; }
     public string? MediaType { get; set; }

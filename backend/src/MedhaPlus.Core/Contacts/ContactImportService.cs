@@ -162,23 +162,27 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
             if (Pick(f, OptedOutKeys) is not null && optedOut.Add(hash))
                 db.OptOuts.Add(new OptOut { PhoneHash = hash, Reason = "Opted out in uploaded file", Source = "import" });
             if (optedOut.Contains(hash)) contact.OptedOutAt ??= DateTime.UtcNow;
-            if ((options.ConsentGiven || IsTruthy(Pick(f, ConsentKeys))) && !contact.ConsentGiven && contact.OptedOutAt is null)
+            // A clear "no" in the file counts for more than the choice made for the whole file.
+            var consentInFile = Pick(f, ConsentKeys);
+            if ((IsTruthy(consentInFile) || options.ConsentGiven && !IsRefusal(consentInFile)) && !contact.ConsentGiven && contact.OptedOutAt is null)
             {
                 contact.ConsentGiven = true;
                 contact.ConsentSource = options.ConsentSource ?? "import";
                 contact.ConsentAt = DateTime.TryParse(Pick(f, ConsentAtKeys), CultureInfo.InvariantCulture,
                     DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : DateTime.UtcNow;
             }
-            AddMember(group, contact, existingMembers);
 
             // Uploading the same data again must not undo an admin's verification.
             if (before is not null && before == Snapshot(contact))
             {
                 unchanged++;
+                AddMember(group, contact, existingMembers);
                 continue;
             }
             if (!isNew) updated++;
             verification.Check(contact);
+            // After the check: mail and phone groups accept only valid addresses.
+            AddMember(group, contact, existingMembers);
             ContactVerificationService.SendToReview(contact);
             contact.UpdatedAt = DateTime.UtcNow;
             if (contact.PhoneIssue is not null) warnings.Add($"Line {row.Line}: check the phone number. {contact.PhoneIssue}");
@@ -251,7 +255,7 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
 
     private void AddMember(ContactGroup? group, Contact contact, HashSet<Guid> existingMembers)
     {
-        if (group is null || !existingMembers.Add(contact.Id)) return;
+        if (group is null || !AutoGroupService.Accepts(group.AutoRule, contact) || !existingMembers.Add(contact.Id)) return;
         db.GroupMembers.Add(new GroupMember { GroupId = group.Id, ContactId = contact.Id });
     }
 
@@ -262,6 +266,7 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
         return null;
     }
 
+    internal static bool IsRefusal(string? v) => v is not null && new[] { "no", "n", "false", "0", "opted out", "optout" }.Contains(v.Trim().ToLowerInvariant());
     internal static bool IsTruthy(string? v) => v is not null && new[] { "yes", "y", "true", "1", "opted in", "optin" }.Contains(v.Trim().ToLowerInvariant());
 
     /// <summary>"Company Name" becomes "CompanyName" so it can be used as {CompanyName}.</summary>

@@ -49,8 +49,10 @@ public record ContactImportResponse(int Created, int Updated, int Unchanged, int
 public record OptOutRequest(string? Reason);
 public record BulkIdsRequest([Required] List<Guid> Ids);
 
-public record GroupDto(Guid Id, string Name, string? Description, GroupType Type, string? ExternalGroupId, string? InviteLink, bool JoinApprovalRequired, int MemberCount, DateTime CreatedAt, bool IsAutomatic = false);
-public record GroupMemberDto(Guid ContactId, string Name, string Phone, string? City, bool ConsentGiven, DateTime? OptedOutAt, InviteStatus InviteStatus, DateTime AddedAt);
+public record GroupDto(Guid Id, string Name, string? Description, GroupType Type, string? ExternalGroupId, string? InviteLink, bool JoinApprovalRequired, int MemberCount, DateTime CreatedAt, bool IsAutomatic = false,
+    MedhaPlus.Core.Contacts.GroupChannel? Channel = null, MedhaPlus.Core.Contacts.GroupCategory? Category = null);
+public record GroupMemberDto(Guid ContactId, string Name, string Phone, string? City, bool ConsentGiven, DateTime? OptedOutAt, InviteStatus InviteStatus, DateTime AddedAt, string? Email = null, bool HasValidEmail = false);
+public record EmailStatusDto(bool IsConfigured, string? From, int MaxPerEmail);
 public record CreateGroupRequest([Required, MaxLength(200)] string Name, string? Description, GroupType Type = GroupType.AppManaged, bool JoinApprovalRequired = false, List<Guid>? ContactIds = null);
 public record UpdateGroupRequest([Required, MaxLength(200)] string Name, string? Description);
 public record GroupSendRequest(string? Name, string? Body, Guid? TemplateId, string? MediaUrl, string? MediaType, string? Provider, int? BatchSize, int? BatchDelaySeconds, bool AutoApprove = false);
@@ -66,15 +68,15 @@ public record RenderPreviewResponse(string Text, IReadOnlyList<string> MissingVa
 
 public record CampaignDto(Guid Id, string Name, string Body, Guid? TemplateId, string? MediaUrl, string? MediaType, string Provider, CampaignStatus Status,
     int BatchSize, int BatchDelaySeconds, DateTime? ScheduledAt, List<Guid> GroupIds, string? CreatedBy, string? ApprovedBy, DateTime CreatedAt,
-    DateTime? ApprovedAt, DateTime? CompletedAt, MedhaPlus.Core.Messaging.CampaignStats? Stats);
+    DateTime? ApprovedAt, DateTime? CompletedAt, MedhaPlus.Core.Messaging.CampaignStats? Stats, string? Subject = null, string? BodyHtml = null);
 
 public record MessageDto(Guid Id, Guid? CampaignId, Guid? ContactId, Guid? GroupId, string RecipientName, string Recipient, string Body, string? MediaUrl,
     string? MediaType, string Provider, MessageStatus Status, string? StatusReason, string? ProviderMessageId, string? DeepLink, int Attempts,
-    DateTime? NextAttemptAt, string Source, DateTime CreatedAt, DateTime? SentAt, DateTime? DeliveredAt, DateTime? ReadAt, DateTime? FailedAt)
+    DateTime? NextAttemptAt, string Source, DateTime CreatedAt, DateTime? SentAt, DateTime? DeliveredAt, DateTime? ReadAt, DateTime? FailedAt, MailField? MailField, int? MailBatch)
 {
     public static MessageDto From(OutboundMessage m) => new(m.Id, m.CampaignId, m.ContactId, m.GroupId, m.RecipientName, m.Recipient, m.Body, m.MediaUrl,
         m.MediaType, m.Provider, m.Status, m.StatusReason, m.ProviderMessageId, m.DeepLink, m.Attempts, m.NextAttemptAt, m.Source, m.CreatedAt,
-        m.SentAt, m.DeliveredAt, m.ReadAt, m.FailedAt);
+        m.SentAt, m.DeliveredAt, m.ReadAt, m.FailedAt, m.MailField, m.MailBatch);
 }
 public record InboundDto(Guid Id, string From, string? FromName, Guid? ContactId, string? Body, string MessageType, string? MediaId, string Provider, DateTime ReceivedAt)
 {

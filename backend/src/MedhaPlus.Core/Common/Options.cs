@@ -32,7 +32,7 @@ public class MessagingOptions
     public int RetryBaseSeconds { get; set; } = 30;
     /// <summary>Global throughput cap for the dispatcher.</summary>
     public int MaxMessagesPerMinute { get; set; } = 60;
-    /// <summary>A combination of city, class and subject gets its own automatic group when at least this many contacts share it.</summary>
+    /// <summary>A city, state or degree gets its own automatic group when at least this many contacts with a valid address share it.</summary>
     public int AutoGroupMinSize { get; set; } = 5;
     public int MaxBatchSize { get; set; } = 500;
     public int WorkerPollSeconds { get; set; } = 2;

@@ -13,6 +13,8 @@ public sealed class FakeSmtpServer : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     public ConcurrentQueue<(string To, string Data)> Received { get; } = new();
+    /// <summary>Accepted recipients of each received email.</summary>
+    public ConcurrentQueue<List<string>> Envelopes { get; } = new();
     public int Port { get; }
 
     public FakeSmtpServer()
@@ -37,12 +39,14 @@ public sealed class FakeSmtpServer : IDisposable
         await using var writer = new StreamWriter(stream, new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = true };
         await writer.WriteLineAsync("220 test");
         var to = "";
+        var accepted = new List<string>();
         while (await reader.ReadLineAsync() is { } line)
         {
             var verb = line.Split(' ', ':')[0].ToUpperInvariant();
             if (verb == "RCPT")
             {
                 to = line[(line.IndexOf('<') + 1)..line.IndexOf('>')];
+                if (!to.StartsWith("nobody") && !to.StartsWith("policy") && !to.StartsWith("busy")) accepted.Add(to);
                 await writer.WriteLineAsync(to.StartsWith("nobody") ? "550 5.1.1 No such user" : to.StartsWith("policy") ? "550 5.7.1 Relaying denied" : to.StartsWith("busy") ? "451 4.3.0 Try later" : "250 OK");
             }
             else if (verb == "DATA")
@@ -51,6 +55,7 @@ public sealed class FakeSmtpServer : IDisposable
                 var data = new StringBuilder();
                 while (await reader.ReadLineAsync() is { } d && d != ".") data.AppendLine(d);
                 Received.Enqueue((to, data.ToString()));
+                Envelopes.Enqueue(accepted);
                 await writer.WriteLineAsync("250 OK");
             }
             else if (verb == "QUIT")

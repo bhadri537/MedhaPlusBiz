@@ -28,7 +28,10 @@ public class DataSeeder(AppDbContext db, IHasher hasher, ChannelService channels
             logger.LogInformation("Created admin user {Email}", email);
         }
 
-        if (config.GetValue("Seed:SampleData", false) && !await db.Contacts.AnyAsync(ct))
+        // Sample data goes into an empty database only. Checking contacts alone is not enough: once the
+        // sample contacts are deleted, the sample groups and channels are still there, and adding them
+        // again breaks their unique names and stops the API at start-up.
+        if (config.GetValue("Seed:SampleData", false) && !await HasUserDataAsync(ct))
         {
             await SeedSampleDataAsync(ct);
             logger.LogInformation("Sample data created");
@@ -37,6 +40,10 @@ public class DataSeeder(AppDbContext db, IHasher hasher, ChannelService channels
         var count = await verification.CheckExistingAsync(ct);
         if (count > 0) logger.LogInformation("Checked the phone number and email of {Count} contacts", count);
     }
+
+    // Templates are not checked: migrations add some templates of their own.
+    private async Task<bool> HasUserDataAsync(CancellationToken ct) =>
+        await db.Contacts.AnyAsync(ct) || await db.Groups.AnyAsync(ct) || await db.Channels.AnyAsync(ct);
 
     private async Task SeedSampleDataAsync(CancellationToken ct)
     {

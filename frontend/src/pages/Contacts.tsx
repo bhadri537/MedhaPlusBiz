@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, download, qs } from '../api'
 import { useAuth } from '../auth'
-import { Empty, ErrorBanner, Field, Modal, Notice, PageHeader, Pager, StatusBadge, fmtDate, useAction, useLoad } from '../components/ui'
+import { Empty, ErrorBanner, Field, Modal, Notice, PageHeader, Pager, StatusBadge, fmtDate, fmtDay, useAction, useLoad } from '../components/ui'
 import type { Contact, ContactFields, Group, ImportResult, Paged, VerifyResult } from '../types'
 
 const COLUMNS: { key: string; label: string; render: (c: Contact) => ReactNode }[] = [
@@ -30,17 +30,39 @@ const COLUMNS: { key: string; label: string; render: (c: Contact) => ReactNode }
   { key: 'fatherName', label: "Father's name", render: (c) => c.fatherName ?? '—' },
   { key: 'dateOfBirth', label: 'Date of birth', render: (c) => c.dateOfBirth ?? '—' },
   { key: 'gender', label: 'Gender', render: (c) => c.gender ?? '—' },
+  { key: 'consentAt', label: 'Consent date', render: (c) => fmtDay(c.consentAt) },
+  { key: 'optedOutAt', label: 'Opted out on', render: (c) => fmtDay(c.optedOutAt) },
 ]
-const DEFAULT_COLUMNS = ['email', 'city', 'class', 'subject', 'groups']
+// Custom fields are shown as "custom:<Field>". Company comes from imports and the app's own CSV export.
+const DEFAULT_COLUMNS = ['email', 'city', 'custom:Company', 'class', 'subject', 'groups', 'consentAt']
+/** Default columns added after people could save their own choice. Each is shown to them once. */
+const LATER_DEFAULTS = ['custom:Company', 'consentAt']
 const COLUMNS_KEY = 'medhaplus.contactColumns'
+const SEEN_KEY = 'medhaplus.contactColumnsSeen'
+
+function readList(key: string): string[] | null {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : null
+  } catch {
+    return null
+  }
+}
+
+function saveColumns(columns: string[]) {
+  localStorage.setItem(COLUMNS_KEY, JSON.stringify(columns))
+  localStorage.setItem(SEEN_KEY, JSON.stringify(LATER_DEFAULTS))
+}
 
 function savedColumns(): string[] {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? 'null')
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : DEFAULT_COLUMNS
-  } catch {
-    return DEFAULT_COLUMNS
-  }
+  const saved = readList(COLUMNS_KEY)
+  if (!saved) return DEFAULT_COLUMNS
+  const seen = readList(SEEN_KEY) ?? []
+  const added = LATER_DEFAULTS.filter((k) => !seen.includes(k) && !saved.includes(k))
+  if (added.length === 0) return saved
+  const next = [...saved, ...added]
+  saveColumns(next)
+  return next
 }
 
 /** "KeySkills" is shown as "Key Skills". */
@@ -89,7 +111,7 @@ export default function ContactsPage() {
   const toggleColumn = (key: string) => {
     const next = columns.includes(key) ? columns.filter((k) => k !== key) : [...columns, key]
     setColumns(next)
-    localStorage.setItem(COLUMNS_KEY, JSON.stringify(next))
+    saveColumns(next)
   }
 
   const verify = async (ids: string[]) => {
@@ -399,7 +421,7 @@ export default function ContactsPage() {
   )
 }
 
-function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact | null; groups: Group[]; onClose: () => void; onSaved: () => void }) {
+export function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact | null; groups: Group[]; onClose: () => void; onSaved: (saved: Contact) => void }) {
   const [name, setName] = useState(contact?.name ?? '')
   const [phone, setPhone] = useState(contact?.phone ?? '')
   const [email, setEmail] = useState(contact?.email ?? '')
@@ -415,7 +437,7 @@ function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact |
     </Field>
   )
   const [tags, setTags] = useState(contact?.tags.join(', ') ?? '')
-  const [consent, setConsent] = useState(contact?.consentGiven ?? false)
+  const [consent, setConsent] = useState(contact?.consentGiven ?? true)
   const [groupIds, setGroupIds] = useState<string[]>(contact?.groupIds ?? [])
   const [attrs, setAttrs] = useState<[string, string][]>(Object.entries(contact?.attributes ?? {}))
   const { busy, error, run } = useAction()
@@ -428,8 +450,8 @@ function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact |
       tags: tags.split(',').map((t) => t.trim()).filter(Boolean),
       attributes: Object.fromEntries(attrs.filter(([k]) => k.trim())),
     }
-    const ok = await run(() => (contact ? api.put(`/api/contacts/${contact.id}`, body) : api.post('/api/contacts', body)))
-    if (ok !== undefined) onSaved()
+    const saved = await run(() => (contact ? api.put<Contact>(`/api/contacts/${contact.id}`, body) : api.post<Contact>('/api/contacts', body)))
+    if (saved) onSaved(saved)
   }
 
   return (
@@ -486,7 +508,8 @@ function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact |
             </button>
           </div>
         </Field>
-        <Field label="Groups">
+        <div className="field">
+          <span className="field-label">Groups</span>
           <div className="chips">
             {groups.map((g) => (
               <label key={g.id} className="chip">
@@ -499,10 +522,10 @@ function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact |
               </label>
             ))}
           </div>
-        </Field>
+        </div>
         <label className="checkbox">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          This contact has agreed to receive WhatsApp messages from us
+          This contact has agreed to receive messages from us by WhatsApp and email
         </label>
         <div className="form-actions">
           <button type="button" className="btn" onClick={onClose}>
@@ -520,7 +543,7 @@ function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact |
 function ImportDialog({ groups, onClose, onDone }: { groups: Group[]; onClose: () => void; onDone: () => void }) {
   const [file, setFile] = useState<File | null>(null)
   const [groupId, setGroupId] = useState('')
-  const [consent, setConsent] = useState(false)
+  const [consent, setConsent] = useState(true)
   const [tags, setTags] = useState('')
   const [updateGroups, setUpdateGroups] = useState(true)
   const [result, setResult] = useState<ImportResult | null>(null)
@@ -573,11 +596,11 @@ function ImportDialog({ groups, onClose, onDone }: { groups: Group[]; onClose: (
         </div>
         <label className="checkbox">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          Everyone in this file agreed to receive WhatsApp messages (otherwise a "Consent" column with yes/no is used)
+          Everyone in this file agreed to receive messages by WhatsApp and email. Rows with "no" in a Consent column are left without consent. If unticked, only rows with "yes" get consent.
         </label>
         <label className="checkbox">
           <input type="checkbox" checked={updateGroups} onChange={(e) => setUpdateGroups(e.target.checked)} />
-          Update the automatic groups by city, class and subject
+          Update the automatic mail and phone groups by city, school class and degree
         </label>
         {result && (
           <Notice kind="success">

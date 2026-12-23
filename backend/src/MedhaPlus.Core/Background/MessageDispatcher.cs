@@ -15,7 +15,7 @@ namespace MedhaPlus.Core.Background;
 /// <summary>
 /// Queue worker. The database table is the queue: due messages are claimed with
 /// FOR UPDATE SKIP LOCKED, so several API instances can run workers safely without a message broker.
-/// Handles throttling, retries with exponential backoff and campaign completion.
+/// Handles throttling, retries with exponential backoff and campaign completion. Emails are sent by EmailCampaignService.
 /// </summary>
 public class MessageDispatcher(
     IServiceScopeFactory scopes,
@@ -123,7 +123,7 @@ public class MessageDispatcher(
                 UPDATE "OutboundMessages" SET "Status" = 'Sending', "LockedAt" = {0}
                 WHERE "Id" IN (
                     SELECT "Id" FROM "OutboundMessages"
-                    WHERE "Status" = 'Queued' AND "NextAttemptAt" <= {0}
+                    WHERE "Status" = 'Queued' AND "NextAttemptAt" <= {0} AND "Provider" <> 'email'
                     ORDER BY "NextAttemptAt"
                     LIMIT {1}
                     FOR UPDATE SKIP LOCKED)
@@ -131,7 +131,7 @@ public class MessageDispatcher(
                 """, now, take).ToListAsync(ct);
         }
         // Non-PostgreSQL providers (unit tests): single-worker claim.
-        var due = await db.OutboundMessages.Where(m => m.Status == MessageStatus.Queued && m.NextAttemptAt <= now)
+        var due = await db.OutboundMessages.Where(m => m.Status == MessageStatus.Queued && m.NextAttemptAt <= now && m.Provider != EmailCampaignService.ProviderName)
             .OrderBy(m => m.NextAttemptAt).Take(take).ToListAsync(ct);
         foreach (var m in due) { m.Status = MessageStatus.Sending; m.LockedAt = now; }
         await db.SaveChangesAsync(ct);
@@ -142,7 +142,7 @@ public class MessageDispatcher(
     private async Task RecoverStuckAsync(AppDbContext db, CancellationToken ct)
     {
         var cutoff = clock.GetUtcNow().UtcDateTime.AddMinutes(-5);
-        var stuck = await db.OutboundMessages.Where(m => m.Status == MessageStatus.Sending && m.LockedAt < cutoff).ToListAsync(ct);
+        var stuck = await db.OutboundMessages.Where(m => m.Status == MessageStatus.Sending && m.LockedAt < cutoff && m.Provider != EmailCampaignService.ProviderName).ToListAsync(ct);
         foreach (var m in stuck) m.Status = MessageStatus.Queued;
         if (stuck.Count > 0) await db.SaveChangesAsync(ct);
     }

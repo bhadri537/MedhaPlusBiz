@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
 import type { MessageStatus } from '../types'
 
 export const fmtDate = (s?: string | null) => (s ? new Date(s).toLocaleString() : '—')
@@ -68,7 +68,81 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
   )
 }
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+interface Box {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+const MIN_WIDTH = 320
+const MIN_HEIGHT = 240
+
+/** Keeps the window at a usable size and fully on the screen. */
+function fitBox(b: Box): Box {
+  const width = Math.min(Math.max(b.width, MIN_WIDTH), window.innerWidth)
+  const height = Math.min(Math.max(b.height, MIN_HEIGHT), window.innerHeight)
+  return {
+    width,
+    height,
+    left: Math.min(Math.max(b.left, 0), window.innerWidth - width),
+    top: Math.min(Math.max(b.top, 0), window.innerHeight - height),
+  }
+}
+
+/** Moves and resizes a dialog by dragging. The position is null until the first drag, while the dialog is still centred by the page. */
+function useWindowBox(enabled: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ x: number; y: number; box: Box; mode: 'move' | 'resize' } | null>(null)
+  const [box, setBox] = useState<Box | null>(null)
+  const [maximized, setMaximized] = useState(false)
+
+  useEffect(() => {
+    if (!enabled) return
+    const onResize = () => setBox((b) => b && fitBox(b))
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [enabled])
+
+  const handlers = (mode: 'move' | 'resize') => ({
+    onPointerDown: (e: PointerEvent<HTMLElement>) => {
+      if (e.button !== 0 || maximized || !ref.current || (mode === 'move' && (e.target as HTMLElement).closest('button'))) return
+      const { left, top, width, height } = ref.current.getBoundingClientRect()
+      drag.current = { x: e.clientX, y: e.clientY, box: { left, top, width, height }, mode }
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      e.preventDefault()
+    },
+    onPointerMove: (e: PointerEvent<HTMLElement>) => {
+      const d = drag.current
+      if (!d) return
+      const dx = e.clientX - d.x
+      const dy = e.clientY - d.y
+      setBox(
+        fitBox(
+          d.mode === 'move'
+            ? { ...d.box, left: d.box.left + dx, top: d.box.top + dy }
+            : // The top left corner stays where it is, so the window cannot grow past the edge of the screen.
+              { ...d.box, width: Math.min(d.box.width + dx, window.innerWidth - d.box.left), height: Math.min(d.box.height + dy, window.innerHeight - d.box.top) },
+        ),
+      )
+    },
+    onPointerUp: () => (drag.current = null),
+    onPointerCancel: () => (drag.current = null),
+    onLostPointerCapture: () => (drag.current = null),
+  })
+
+  const style: CSSProperties | undefined = !enabled
+    ? undefined
+    : maximized
+      ? { position: 'fixed', inset: 8, width: 'auto', height: 'auto', maxWidth: 'none', maxHeight: 'none' }
+      : box
+        ? { position: 'fixed', ...box, maxWidth: 'none', maxHeight: 'none' }
+        : undefined
+  return { ref, style, maximized, toggleMaximized: () => setMaximized((m) => !m), handlers }
+}
+
+/** With "movable", the dialog can be dragged by its title, resized from its corner and maximized. */
+export function Modal({ title, onClose, children, wide, movable = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; movable?: boolean }) {
+  const win = useWindowBox(movable)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', onKey)
@@ -76,14 +150,29 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   }, [onClose])
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="modal-head">
+      <div
+        ref={win.ref}
+        style={win.style}
+        className={`modal ${wide ? 'modal-wide' : ''} ${movable ? 'modal-movable' : ''} ${win.maximized ? 'maximized' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+      >
+        <div className="modal-head" title={movable && !win.maximized ? 'Drag to move' : undefined} {...(movable ? win.handlers('move') : {})}>
           <h2>{title}</h2>
-          <button className="btn-icon" onClick={onClose} aria-label="Close">
-            ×
-          </button>
+          <div className="modal-buttons">
+            {movable && (
+              <button className="btn-icon" onClick={win.toggleMaximized} aria-label={win.maximized ? 'Restore size' : 'Maximize'} title={win.maximized ? 'Restore size' : 'Maximize'}>
+                {win.maximized ? '❐' : '□'}
+              </button>
+            )}
+            <button className="btn-icon" onClick={onClose} aria-label="Close">
+              ×
+            </button>
+          </div>
         </div>
         <div className="modal-body">{children}</div>
+        {movable && !win.maximized && <div className="modal-resize" title="Drag to resize" data-testid="modal-resize" {...win.handlers('resize')} />}
       </div>
     </div>
   )

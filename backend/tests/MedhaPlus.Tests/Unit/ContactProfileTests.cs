@@ -65,29 +65,36 @@ public class ContactProfileTests
 
 public class AutoGroupPlanTests
 {
-    private static IEnumerable<GroupFacets> People(int n, string? city, string? state, string? degree = null, string? subject = null, string? school = null) =>
-        Enumerable.Range(0, n).Select(_ => new GroupFacets(Guid.NewGuid(), city, state, school, degree, subject));
+    private static IEnumerable<GroupFacets> People(int n, string? city, string? state, string? degree = null, string? school = null, bool mail = true, bool phone = true) =>
+        Enumerable.Range(0, n).Select(_ => new GroupFacets(Guid.NewGuid(), city, state, school, degree, mail, phone));
 
     [Fact]
-    public void Uses_the_most_specific_combination_and_puts_every_contact_in_one_group()
+    public void Groups_by_city_school_class_and_degree()
     {
-        var people = People(6, "Guntur", "Andhra Pradesh", "B.Com", "Commerce Pass")
-            .Concat(People(5, "Guntur", "Andhra Pradesh", school: "Class 10"))
-            .Concat(People(5, "Guntur", "Andhra Pradesh"))
-            .Concat(People(3, "Nellore", "Andhra Pradesh"))
-            .Concat(People(2, "Kurnool", "Andhra Pradesh"))
-            .Concat(People(1, "Tura", "Meghalaya")).ToList();
-        var plan = AutoGroupService.Plan(people, 5);
+        var people = People(6, "Guntur", "Andhra Pradesh", "B.A.")
+            .Concat(People(3, "Nellore", "Andhra Pradesh", "BA"))
+            .Concat(People(2, "Kurnool", "Andhra Pradesh", "MBBS"))
+            .Concat(People(1, "Tura", "Meghalaya", school: "Class 10"))
+            .Concat(People(1, null, null, school: "Class 9")).ToList();
+        var plan = AutoGroupService.Plan(people, 5).Where(p => p.Channel == GroupChannel.Phone).ToList();
 
         Assert.Equal(
-            ["Andhra Pradesh · Other", "Guntur · B.Com · Commerce", "Guntur · Class 10", "Guntur · Other", "Other places"],
-            plan.Select(p => p.Name).Order(StringComparer.Ordinal));
-        var ids = plan.SelectMany(p => p.ContactIds).ToList();
-        Assert.Equal(people.Count, ids.Count);
-        Assert.Equal(people.Count, ids.Distinct().Count());
+            [("Phone · Guntur", 6), ("Phone · Andhra Pradesh · Other cities", 5), ("Phone · Other places", 2), ("Phone · Class 9", 1), ("Phone · Class 10", 1), ("Phone · B.A.", 9), ("Phone · Other degrees", 2)],
+            plan.Select(p => (p.Name, p.ContactIds.Count)));
+        Assert.Equal(people.Count, plan.Where(p => p.Category == GroupCategory.City).SelectMany(p => p.ContactIds).Distinct().Count());
+        Assert.All(plan, p => Assert.Equal((p.Channel, p.Category), (AutoGroupService.ChannelOf(p.Rule), AutoGroupService.CategoryOf(p.Rule))));
     }
 
     [Fact]
-    public void Does_not_split_places_without_need() =>
-        Assert.Equal(["Guntur"], AutoGroupService.Plan(People(5, "Guntur", "Andhra Pradesh").Concat(People(4, "Guntur", "Andhra Pradesh", "B.Com")).ToList(), 5).Select(p => p.Name));
+    public void Mail_groups_need_a_valid_email_and_phone_groups_a_valid_phone()
+    {
+        var both = People(5, "Guntur", null).ToList();
+        var phoneOnly = People(2, "Guntur", null, mail: false).ToList();
+        var mailOnly = People(1, "Guntur", null, phone: false).ToList();
+        var plan = AutoGroupService.Plan([.. both, .. phoneOnly, .. mailOnly, .. People(3, "Guntur", null, mail: false, phone: false)], 5).ToDictionary(p => p.Name);
+
+        Assert.Equal(both.Concat(mailOnly).Select(c => c.Id), plan["Mail · Guntur"].ContactIds);
+        Assert.Equal(both.Concat(phoneOnly).Select(c => c.Id), plan["Phone · Guntur"].ContactIds);
+        Assert.Equal(2, plan.Count);
+    }
 }

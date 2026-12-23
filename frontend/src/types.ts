@@ -63,13 +63,17 @@ export interface VerifyResult {
 }
 
 export interface AutoGroupResult {
-  groups: { name: string; description: string; members: number; isNew: boolean }[]
+  groups: { name: string; description: string; channel: GroupChannel; category: GroupCategory; members: number; isNew: boolean }[]
   removed: string[]
   contacts: number
+  mailContacts: number
+  phoneContacts: number
   unassigned: number
 }
 
 export type GroupType = 'AppManaged' | 'WhatsAppGroup'
+export type GroupChannel = 'Mail' | 'Phone'
+export type GroupCategory = 'City' | 'SchoolClass' | 'Degree'
 
 export interface Group {
   id: string
@@ -82,12 +86,17 @@ export interface Group {
   memberCount: number
   createdAt: string
   isAutomatic: boolean
+  /** Set on automatic groups only. */
+  channel?: GroupChannel | null
+  category?: GroupCategory | null
 }
 
 export interface GroupMember {
   contactId: string
   name: string
   phone: string
+  email?: string | null
+  hasValidEmail: boolean
   city?: string | null
   consentGiven: boolean
   optedOutAt?: string | null
@@ -128,10 +137,21 @@ export interface CampaignStats {
   cancelled: number
 }
 
+/** People in To and Cc see each other's addresses; people in Bcc are hidden. */
+export type MailField = 'To' | 'Cc' | 'Bcc'
+
+export interface EmailStatus {
+  isConfigured: boolean
+  from?: string | null
+  maxPerEmail: number
+}
+
 export interface Campaign {
   id: string
   name: string
+  subject?: string | null
   body: string
+  bodyHtml?: string | null
   templateId?: string | null
   mediaUrl?: string | null
   mediaType?: string | null
@@ -172,6 +192,8 @@ export interface Message {
   deliveredAt?: string | null
   readAt?: string | null
   failedAt?: string | null
+  mailField?: MailField | null
+  mailBatch?: number | null
 }
 
 export interface Inbound {

@@ -16,7 +16,7 @@ namespace MedhaPlus.Core.Exports;
 public record ChannelMessageRow(Guid Id, string Channel, DateTime PostedAt, string? Author, string Category, string Text, List<string> Links, List<string> Images, List<string> Attachments);
 
 public record OutboundMessageRow(Guid Id, string? Campaign, string RecipientName, string Recipient, string Body, string Status, string? StatusReason,
-    string Provider, string Source, string? MediaUrl, DateTime CreatedAt, DateTime? SentAt, DateTime? DeliveredAt, DateTime? ReadAt, DateTime? FailedAt);
+    string Provider, string Source, string? MediaUrl, DateTime CreatedAt, DateTime? SentAt, DateTime? DeliveredAt, DateTime? ReadAt, DateTime? FailedAt, string? MailField);
 
 public record InboundMessageRow(Guid Id, string From, string? FromName, string? Body, string MessageType, string Provider, DateTime ReceivedAt);
 
@@ -116,7 +116,7 @@ public class ExportService(AppDbContext db, ChannelService channels, IOptions<St
         if (Enum.TryParse<MessageStatus>(r.Status, true, out var st)) q = q.Where(m => m.Status == st);
         var list = await q.OrderByDescending(m => m.CreatedAt).ToListAsync(ct);
         return list.Select(m => (object)new OutboundMessageRow(m.Id, m.Campaign?.Name, m.RecipientName, m.Recipient, m.Body, m.Status.ToString(), m.StatusReason,
-            m.Provider, m.Source, m.MediaUrl, m.CreatedAt, m.SentAt, m.DeliveredAt, m.ReadAt, m.FailedAt)).ToList();
+            m.Provider, m.Source, m.MediaUrl, m.CreatedAt, m.SentAt, m.DeliveredAt, m.ReadAt, m.FailedAt, m.MailField?.ToString())).ToList();
     }
 
     private async Task<IReadOnlyList<object>> InboundRowsAsync(ExportRequest r, CancellationToken ct)

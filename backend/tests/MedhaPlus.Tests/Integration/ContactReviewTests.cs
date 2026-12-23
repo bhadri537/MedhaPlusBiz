@@ -39,6 +39,20 @@ public class ContactReviewTests(ApiFactory factory)
         (await Read(await c.GetAsync($"/api/contacts?search={Uri.EscapeDataString(phone)}"))).GetProperty("items").EnumerateArray().Single();
 
     [Fact]
+    public async Task A_no_in_the_file_counts_for_more_than_consent_for_the_whole_file()
+    {
+        var c = await factory.AdminClientAsync();
+        string yes = NewPhone(), no = NewPhone(), empty = NewPhone();
+        using var form = new MultipartFormDataContent
+        {
+            { new ByteArrayContent(Encoding.UTF8.GetBytes($"Name,Phone,Consent\nA,{yes},yes\nB,{no},No\nC,{empty},\n")), "file", "people.csv" }, { new StringContent("true"), "consentGiven" },
+        };
+        await Read(await c.PostAsync("/api/contacts/import", form));
+        async Task<bool> Consent(string phone) => (await Find(c, phone)).GetProperty("consentGiven").GetBoolean();
+        Assert.Equal((true, false, true), (await Consent(yes), await Consent(no), await Consent(empty)));
+    }
+
+    [Fact]
     public async Task Excel_upload_fills_the_fields_and_starts_in_review()
     {
         var c = await factory.AdminClientAsync();
@@ -173,24 +187,45 @@ public class ContactReviewTests(ApiFactory factory)
         var c = await factory.AdminClientAsync();
         var city = "Town" + Guid.NewGuid().ToString("N")[..8];
         // A group with the same name already exists.
-        await Read(await c.PostAsJsonAsync("/api/groups", new { name = $"{city} · Class 10" }));
-        var phones = Enumerable.Range(0, 5).Select(_ => NewPhone()).ToList();
-        var csv = "Name,Phone,City,Class\n" + string.Concat(phones.Select((p, i) => $"Pupil {i},{p},{city},10th\n"));
-        var result = await Upload(c, csv, updateGroups: true);
-        Assert.Contains(result.GetProperty("groups").GetProperty("groups").EnumerateArray(), g => g.GetProperty("name").GetString()!.StartsWith(city));
+        await Read(await c.PostAsJsonAsync("/api/groups", new { name = $"Phone · {city}" }));
+        var phones = Enumerable.Range(0, 6).Select(_ => NewPhone()).ToList();
+        // Everyone has a valid phone number. One person has no email and one has a mistyped one.
+        var emails = phones.Select((_, i) => i == 0 ? "" : NewEmail()).ToList();
+        var csv = "Name,Phone,Email,City,Class\n" + string.Concat(phones.Select((p, i) => $"Pupil {i},{p},{emails[i]},{city},10th\n")) + $"Typo,{NewPhone()},x{Guid.NewGuid():N}@gmial.com,{city},10th\n";
+        var result = (await Upload(c, csv, updateGroups: true)).GetProperty("groups");
+        var planned = result.GetProperty("groups").EnumerateArray().Where(g => g.GetProperty("name").GetString()!.Contains(city)).ToList();
+        Assert.Equal([("Mail", "City", 5), ("Phone", "City", 7)],
+            planned.Select(g => (g.GetProperty("channel").GetString()!, g.GetProperty("category").GetString()!, g.GetProperty("members").GetInt32())));
 
-        async Task<List<JsonElement>> Groups() => (await Read(await c.GetAsync("/api/groups"))).EnumerateArray().Where(g => g.GetProperty("name").GetString()!.StartsWith(city)).ToList();
-        var groups = await Groups();
-        Assert.Equal(2, groups.Count);
-        var auto = groups.Single(g => g.GetProperty("isAutomatic").GetBoolean());
-        Assert.Equal(5, auto.GetProperty("memberCount").GetInt32());
+        async Task<List<JsonElement>> Groups() => (await Read(await c.GetAsync("/api/groups"))).EnumerateArray().Where(g => g.GetProperty("name").GetString()!.Contains(city)).ToList();
+        async Task<JsonElement> Auto(string channel) => (await Groups()).Single(g => g.GetProperty("channel").GetString() == channel);
+        Assert.Equal(3, (await Groups()).Count);
+        var (mail, phone) = (await Auto("Mail"), await Auto("Phone"));
+        Assert.Equal((5, 7), (mail.GetProperty("memberCount").GetInt32(), phone.GetProperty("memberCount").GetInt32()));
 
-        // Running again changes nothing; with one pupil fewer, the group is no longer large enough.
+        // A contact without an email cannot be added to a mail group, and a mail group cannot get WhatsApp messages.
+        var mailId = mail.GetProperty("id").GetString();
+        var noMail = (await Find(c, phones[0])).GetProperty("id").GetGuid();
+        Assert.Equal(0, (await Read(await c.PostAsJsonAsync($"/api/groups/{mailId}/members", new { ids = new[] { noMail } }))).GetProperty("added").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, (await c.PostAsJsonAsync("/api/campaigns", new { name = "x", body = "Hi", groupIds = new[] { mailId } })).StatusCode);
+
+        // Uploading into a mail group adds only the people with a valid email.
+        using var form = new MultipartFormDataContent
+        {
+            { new ByteArrayContent(Encoding.UTF8.GetBytes($"Name,Phone,Email\nWith,{NewPhone()},{NewEmail()}\nWithout,{NewPhone()},\n")), "file", "more.csv" },
+            { new StringContent("false"), "consentGiven" }, { new StringContent(mailId!), "groupId" },
+        };
+        await Read(await c.PostAsync("/api/contacts/import", form));
+        Assert.Equal(6, (await Auto("Mail")).GetProperty("memberCount").GetInt32());
+
+        // Running again keeps the same groups; with one address fewer, the mail group is no longer large enough.
         await Read(await c.PostAsync("/api/groups/automatic", null));
-        Assert.Equal(auto.GetProperty("id").GetString(), (await Groups()).Single(g => g.GetProperty("isAutomatic").GetBoolean()).GetProperty("id").GetString());
-        await c.DeleteAsync($"/api/contacts/{(await Find(c, phones[0])).GetProperty("id").GetString()}");
+        Assert.Equal(mailId, (await Auto("Mail")).GetProperty("id").GetString());
+        await c.DeleteAsync($"/api/contacts/{(await Find(c, phones[1])).GetProperty("id").GetString()}");
         await Read(await c.PostAsync("/api/groups/automatic", null));
-        Assert.False((await Groups()).Single().GetProperty("isAutomatic").GetBoolean());
+        Assert.DoesNotContain(await Groups(), g => g.GetProperty("channel").GetString() == "Mail");
+        Assert.Equal(phone.GetProperty("id").GetString(), (await Auto("Phone")).GetProperty("id").GetString());
+        Assert.Single(await Groups(), g => !g.GetProperty("isAutomatic").GetBoolean());
     }
 
     [Fact]
