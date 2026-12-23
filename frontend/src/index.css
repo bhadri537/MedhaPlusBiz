@@ -213,6 +213,7 @@ details summary { cursor: pointer; font-weight: 600; font-size: 0.9rem; margin-b
 .template-body { white-space: pre-wrap; font-size: 0.9rem; }
 .manual-list { list-style: none; margin: 0; padding: 0; }
 .manual-list li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.manual-list .row-actions { align-self: flex-start; }
 .progress-cell { display: flex; flex-direction: column; gap: 4px; min-width: 160px; }
 .progress { height: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
 .progress span { display: block; height: 100%; background: var(--brand); border-radius: 999px; }

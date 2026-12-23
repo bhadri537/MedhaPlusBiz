@@ -25,6 +25,11 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IFieldEncrypto
     public DbSet<WebhookSubscription> WebhookSubscriptions => Set<WebhookSubscription>();
     public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
     public DbSet<OptOut> OptOuts => Set<OptOut>();
+    public DbSet<RecruitmentContact> RecruitmentContacts => Set<RecruitmentContact>();
+    public DbSet<RecruitmentRun> RecruitmentRuns => Set<RecruitmentRun>();
+    public DbSet<RecruitmentMessage> RecruitmentMessages => Set<RecruitmentMessage>();
+    public DbSet<RecruitmentAudit> RecruitmentAudit => Set<RecruitmentAudit>();
+    public DbSet<RecruitmentSettings> RecruitmentSettings => Set<RecruitmentSettings>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -79,6 +84,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IFieldEncrypto
 
         b.Entity<MessageTemplate>(e =>
         {
+            e.Property(x => x.Channel).HasConversion<string>().HasMaxLength(16).HasDefaultValue(RecruitmentChannel.WhatsApp).HasSentinel((RecruitmentChannel)(-1));
+            e.Property(x => x.Subject).HasMaxLength(300);
             e.Property(x => x.Name).HasMaxLength(200);
             e.HasIndex(x => x.Name).IsUnique();
         });
@@ -132,7 +139,55 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IFieldEncrypto
             e.HasIndex(x => new { x.Status, x.NextAttemptAt });
         });
 
-        b.Entity<OptOut>(e => e.HasIndex(x => x.PhoneHash).IsUnique());
+        b.Entity<OptOut>(e =>
+        {
+            e.HasIndex(x => x.PhoneHash).IsUnique();
+            e.Property(x => x.Kind).HasMaxLength(16).HasDefaultValue(OptOut.PhoneKind);
+        });
+
+        b.Entity<RecruitmentContact>(e =>
+        {
+            e.Property(x => x.Name).HasMaxLength(200);
+            e.Property(x => x.City).HasMaxLength(120);
+            e.Property(x => x.CountryCode).HasMaxLength(8);
+            e.Property(x => x.Email).HasConversion(encryptedNullable);
+            e.Property(x => x.Mobile).HasConversion(encryptedNullable);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.EmailStatus).HasConversion<string>().HasMaxLength(32);
+            e.Property(x => x.WhatsAppStatus).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.EmailHash).IsUnique();
+            e.HasIndex(x => x.PhoneHash).IsUnique();
+            e.HasIndex(x => x.Name);
+        });
+
+        b.Entity<RecruitmentRun>(e => e.HasIndex(x => x.CreatedAt));
+
+        b.Entity<RecruitmentMessage>(e =>
+        {
+            e.Property(x => x.ContactName).HasMaxLength(200);
+            e.Property(x => x.Recipient).HasConversion(encrypted);
+            e.Property(x => x.Channel).HasConversion<string>().HasMaxLength(16);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
+            e.HasOne(x => x.Run).WithMany(r => r.Messages).HasForeignKey(x => x.RunId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.Contact).WithMany().HasForeignKey(x => x.ContactId).OnDelete(DeleteBehavior.SetNull);
+            e.HasIndex(x => new { x.Channel, x.Status, x.NextAttemptAt });
+            e.HasIndex(x => x.RecipientHash);
+            e.HasIndex(x => x.ProviderMessageId);
+            e.HasIndex(x => x.CreatedAt);
+        });
+
+        b.Entity<RecruitmentAudit>(e =>
+        {
+            e.Property(x => x.Action).HasMaxLength(64);
+            e.HasIndex(x => x.At);
+            e.HasIndex(x => x.ContactId);
+        });
+
+        b.Entity<RecruitmentSettings>(e =>
+        {
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.HasData(new RecruitmentSettings());
+        });
     }
 
     private static ValueConverter<T, string> JsonConverter<T>() where T : new() =>

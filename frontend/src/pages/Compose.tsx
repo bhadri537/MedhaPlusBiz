@@ -15,7 +15,7 @@ export default function ComposePage() {
   const navigate = useNavigate()
   const nav = (useLocation().state ?? {}) as NavState
   const groups = useLoad(() => api.get<Group[]>('/api/groups'))
-  const templates = useLoad(() => api.get<Template[]>('/api/templates'))
+  const templates = useLoad(() => api.get<Template[]>('/api/templates?channel=WhatsApp'))
   const providers = useLoad(() => api.get<Provider[]>('/api/providers'))
 
   const [name, setName] = useState(() => `Campaign ${new Date().toLocaleDateString()}`)

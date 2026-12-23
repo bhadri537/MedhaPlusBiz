@@ -10,6 +10,7 @@ import DashboardPage from './pages/Dashboard'
 import GroupsPage from './pages/Groups'
 import LoginPage from './pages/Login'
 import MessagesPage from './pages/Messages'
+import RecruitmentPage from './pages/Recruitment'
 import SettingsPage from './pages/Settings'
 import TemplatesPage from './pages/Templates'
 
@@ -20,6 +21,7 @@ const nav = [
   { to: '/messages', label: 'Messages' },
   { to: '/contacts', label: 'Contacts' },
   { to: '/groups', label: 'Groups' },
+  { to: '/recruitment', label: 'Tutor recruitment' },
   { to: '/templates', label: 'Templates' },
   { to: '/channels', label: 'Channel reader' },
   { to: '/settings', label: 'Settings & API' },
@@ -78,6 +80,7 @@ export default function App() {
             <Route path="/messages" element={<MessagesPage />} />
             <Route path="/contacts" element={<ContactsPage />} />
             <Route path="/groups" element={<GroupsPage />} />
+            <Route path="/recruitment" element={<RecruitmentPage />} />
             <Route path="/templates" element={<TemplatesPage />} />
             <Route path="/channels" element={<ChannelsPage />} />
             <Route path="/settings" element={<SettingsPage />} />

@@ -59,6 +59,8 @@ export interface GroupMember {
 export interface Template {
   id: string
   name: string
+  channel: RecruitmentChannel
+  subject?: string | null
   body: string
   category?: string | null
   mediaUrl?: string | null
@@ -261,4 +263,125 @@ export interface ImportResult {
   updated: number
   skipped: number
   errors: string[]
+}
+
+export type RecruitmentChannel = 'Email' | 'WhatsApp'
+export const RECRUITMENT_STATUSES = ['New', 'Contacted', 'Interested', 'Interviewing', 'Onboarded', 'NotInterested'] as const
+export type RecruitmentStatus = (typeof RECRUITMENT_STATUSES)[number]
+export type RecruitmentMessageStatus = 'Pending' | 'Sending' | 'LinkOpened' | 'Sent' | 'Failed' | 'Bounced' | 'Invalid' | 'Cancelled'
+
+export interface RecruitmentContact {
+  id: string
+  name: string
+  email?: string | null
+  countryCode: string
+  mobile?: string | null
+  city?: string | null
+  status: RecruitmentStatus
+  isActive: boolean
+  emailStatus?: 'Pending' | 'Sent' | 'Failed' | 'Invalid' | null
+  whatsAppStatus?: 'Pending' | 'LinkOpened' | 'Sent' | 'Failed' | 'Invalid' | null
+  emailIssue?: string | null
+  emailSuggestion?: string | null
+  phoneIssue?: string | null
+  phoneSuggestion?: string | null
+  lastEmailSentAt?: string | null
+  lastWhatsAppSentAt?: string | null
+  consentGiven: boolean
+  consentSource?: string | null
+  consentAt?: string | null
+  optedOutAt?: string | null
+}
+
+export interface RecruitmentMessage {
+  id: string
+  runId: string
+  contactId?: string | null
+  contactName: string
+  channel: RecruitmentChannel
+  recipient: string
+  subject?: string | null
+  body: string
+  status: RecruitmentMessageStatus
+  error?: string | null
+  batchNumber?: number | null
+  attempts: number
+  createdAt: string
+  linkOpenedAt?: string | null
+  sentAt?: string | null
+  failedAt?: string | null
+}
+
+export interface WhatsAppQueue {
+  runId: string
+  createdAt: string
+  createdBy: string
+  batchSize: number
+  batchDelayMinutes: number
+  counts: { total: number; pending: number; linkOpened: number; sent: number; failed: number; invalid: number; cancelled: number }
+  currentBatch?: number | null
+  batchCount: number
+  availableAt?: string | null
+  current: RecruitmentMessage[]
+  awaitingConfirmation: RecruitmentMessage[]
+}
+
+export interface RecruitmentSummary {
+  contacts: number
+  activeContacts: number
+  optedOut: number
+  withoutConsent: number
+  emailsSent: number
+  emailsFailed: number
+  emailsWaiting: number
+  whatsAppInitiated: number
+  whatsAppConfirmed: number
+  whatsAppFailed: number
+  invalidEmails: number
+  invalidMobiles: number
+  pendingEmail: number
+  pendingWhatsApp: number
+  lastEmailSentAt?: string | null
+  lastWhatsAppSentAt?: string | null
+  lastWhatsAppOpenedAt?: string | null
+  emailConfigured: boolean
+  bounceWebhookConfigured: boolean
+  whatsAppUsedToday: number
+  whatsAppDailyLimit: number
+}
+
+export interface SkippedRecipient {
+  contactId: string
+  name: string
+  reason: string
+}
+
+export interface ChannelPlan {
+  ready: number
+  skipped: SkippedRecipient[]
+  missingVariables: string[]
+  samples: { contactId: string; name: string; subject?: string | null; body: string }[]
+}
+
+export interface SendPlan {
+  email?: ChannelPlan | null
+  whatsApp?: ChannelPlan | null
+  blocker?: string | null
+}
+
+export interface RecruitmentSettings {
+  batchSize: number
+  batchDelayMinutes: number
+  dailyMessageLimit: number
+  duplicateWindowDays: number
+}
+
+export interface RecruitmentAudit {
+  id: number
+  at: string
+  actor: string
+  action: string
+  contactId?: string | null
+  contactName?: string | null
+  details?: string | null
 }

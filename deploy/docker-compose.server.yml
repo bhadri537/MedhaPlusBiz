@@ -1,0 +1,20 @@
+# Used with docker-compose.yml by deploy/server-setup.sh, on a server where a Caddy
+# container that belongs to another app already handles HTTPS.
+#
+# The UI joins Caddy's network under a unique name. The other app may have its own
+# "web" and "api" there, so ours must never use those names on that network.
+services:
+  web:
+    profiles: [local] # replaced by medhaplus-whatsapp below
+
+  medhaplus-whatsapp:
+    build: ./frontend
+    depends_on:
+      - api
+    networks: [default, caddy]
+    restart: unless-stopped
+
+networks:
+  caddy:
+    external: true
+    name: ${CADDY_NETWORK:?set by deploy/server-setup.sh}

@@ -125,6 +125,10 @@ public class MessageTemplate
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Body { get; set; } = "";
+    /// <summary>Email templates are only used for tutor recruitment.</summary>
+    public RecruitmentChannel Channel { get; set; } = RecruitmentChannel.WhatsApp;
+    /// <summary>Email templates only.</summary>
+    public string? Subject { get; set; }
     public string? Category { get; set; }
     public string? MediaUrl { get; set; }
     public string? MediaType { get; set; }
@@ -280,10 +284,13 @@ public class WebhookDelivery
     public DateTime? DeliveredAt { get; set; }
 }
 
-/// <summary>Suppression list. Survives contact deletion so opted-out numbers are never re-messaged.</summary>
+/// <summary>Suppression list. Survives contact deletion so opted-out numbers and email addresses are never re-messaged.</summary>
 public class OptOut
 {
+    public const string PhoneKind = "phone", EmailKind = "email";
     public Guid Id { get; set; } = Guid.NewGuid();
+    public string Kind { get; set; } = PhoneKind;
+    /// <summary>Keyed hash of the phone number, or of the email address when Kind is "email".</summary>
     public string PhoneHash { get; set; } = "";
     public string? Reason { get; set; }
     public string Source { get; set; } = "manual";
