@@ -109,7 +109,7 @@ New migration: `dotnet ef migrations add <Name> -p src/MedhaPlus.Core -s src/Med
 sudo bash deploy/server-setup.sh whatsapp.example.com
 ```
 
-It asks for the Meta app secret, generates all other secrets into `.env`, adds one site to the existing Caddyfile, checks the webhook and prints the callback URL and verify token for Meta. If the other app's deployment replaces its Caddyfile, run the script again or add the site to that app's own copy.
+It asks for the Meta app secret (press Enter to add it later by running the script again), generates all other secrets into `.env`, adds one site to the existing Caddyfile, checks the webhook and prints the callback URL and verify token for Meta. If the other app's deployment replaces its Caddyfile, run the script again or add the site to that app's own copy.
 
 ## Tutor recruitment
 

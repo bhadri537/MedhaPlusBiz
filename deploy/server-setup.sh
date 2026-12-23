@@ -45,11 +45,17 @@ if [[ -z "$(docker ps -q --filter label=com.docker.compose.project=$PROJECT)" ]]
 fi
 
 # ---------------------------------------------------------------- settings
-if [[ ! -f $ENV_FILE ]]; then
+# Until the real secret is known, a random one stands in, so the app rejects every webhook
+# message. With an empty secret it would accept unsigned ones from anyone.
+if [[ ! -f $ENV_FILE ]] || grep -q '^META_APP_SECRET=unset-' "$ENV_FILE"; then
   say "Meta app secret"
   echo "Find it in the Meta app under App settings > Basic > App secret. It is not shown as you paste it."
+  echo "If you don't have it yet, just press Enter. You can run this script again to add it later."
   read -rsp "App secret: " APP_SECRET; echo
-  [[ $APP_SECRET =~ ^[0-9a-f]{32}$ ]] || die "that does not look like an app secret (32 characters, 0-9 and a-f). Nothing was changed."
+  [[ -n $APP_SECRET ]] || APP_SECRET="unset-$(openssl rand -hex 32)"
+  [[ $APP_SECRET =~ ^(unset-[0-9a-f]{64}|[0-9a-f]{32})$ ]] || die "that does not look like an app secret (32 characters, 0-9 and a-f). Nothing was changed."
+fi
+if [[ ! -f $ENV_FILE ]]; then
   (umask 077; cat > "$ENV_FILE" <<ENV
 COMPOSE_PROJECT_NAME=$PROJECT
 COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.server.yml
@@ -73,8 +79,8 @@ ENV
   )
 else
   say "Keeping the settings in $ENV_FILE"
+  [[ -z ${APP_SECRET:-} ]] || sed -i "s/^META_APP_SECRET=.*/META_APP_SECRET=$APP_SECRET/" "$ENV_FILE"
 fi
-# Without the secret the app would accept unsigned webhook calls from anyone.
 grep -Eq '^META_APP_SECRET=.+' "$ENV_FILE" || die "META_APP_SECRET is empty in $ENV_FILE."
 VERIFY_TOKEN=$(sed -n 's/^META_VERIFY_TOKEN=//p' "$ENV_FILE")
 [[ -n $VERIFY_TOKEN ]] || die "META_VERIFY_TOKEN is empty in $ENV_FILE."
@@ -124,7 +130,7 @@ done
 
 cat <<DONE
 
-DONE. The app is live and the webhook answers correctly.
+DONE. The app is live and the webhook address answers correctly.
 
   Callback URL:  https://$DOMAIN/api/whatsapp/webhook
   Verify token:  $VERIFY_TOKEN
@@ -132,3 +138,9 @@ DONE. The app is live and the webhook answers correctly.
 Sign in at https://$DOMAIN as admin@medhaplus.local. To see the password (keep it private):
   sudo grep ADMIN_PASSWORD $ENV_FILE
 DONE
+
+if grep -q '^META_APP_SECRET=unset-' "$ENV_FILE"; then
+  echo
+  echo "STILL TO DO: the Meta app secret is missing, so WhatsApp messages from Meta are rejected."
+  echo "Everything else works. To add the secret later, run this script again."
+fi
