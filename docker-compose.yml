@@ -41,6 +41,15 @@ services:
       WhatsApp__Meta__AppSecret: ${META_APP_SECRET:-}
       WhatsApp__Meta__VerifyToken: ${META_VERIFY_TOKEN:-}
       WhatsApp__Meta__ApiVersion: ${META_API_VERSION:-v23.0}
+      Email__Host: ${SMTP_HOST:-}
+      Email__Port: ${SMTP_PORT:-587}
+      Email__Username: ${SMTP_USERNAME:-}
+      Email__Password: ${SMTP_PASSWORD:-}
+      Email__FromAddress: ${EMAIL_FROM:-}
+      Email__FromName: ${EMAIL_FROM_NAME:-MedhaPlus}
+      Email__ReplyTo: ${EMAIL_REPLY_TO:-}
+      Email__MaxPerMinute: ${EMAIL_MAX_PER_MINUTE:-20}
+      Email__EventsToken: ${EMAIL_EVENTS_TOKEN:-}
     volumes:
       - app-data:/data
     networks:

@@ -324,6 +324,9 @@ public class MessagingService(
             contact.OptedOutAt ??= Now;
             contact.UpdatedAt = Now;
         }
+        // The same person may also be on the tutor recruitment list.
+        var tutor = await db.RecruitmentContacts.FirstOrDefaultAsync(c => c.PhoneHash == hash, ct);
+        if (tutor is not null) tutor.OptedOutAt ??= Now;
         if (contact is not null)
         {
             // Stop anything not yet sent to this number.
@@ -434,7 +437,7 @@ public class MessagingService(
     }
 
     private async Task<MessageTemplate> GetTemplateAsync(Guid id, CancellationToken ct) =>
-        await db.Templates.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, ct) ?? throw new NotFoundException("Template not found.");
+        await db.Templates.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id && t.Channel == RecruitmentChannel.WhatsApp, ct) ?? throw new NotFoundException("WhatsApp template not found.");
 
     private static string? FirstNonEmpty(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 }

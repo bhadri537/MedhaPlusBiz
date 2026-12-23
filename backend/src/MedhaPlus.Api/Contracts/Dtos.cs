@@ -39,9 +39,10 @@ public record GroupSendRequest(string? Name, string? Body, Guid? TemplateId, str
 public record GroupInviteRequest(string? Message, string? Provider, bool AutoApprove = false);
 
 public record TemplateDto(Guid Id, string Name, string Body, string? Category, string? MediaUrl, string? MediaType, string? ProviderTemplateName, string Language,
-    List<string> ProviderTemplateParams, List<string> Variables, DateTime CreatedAt, DateTime UpdatedAt);
+    List<string> ProviderTemplateParams, List<string> Variables, DateTime CreatedAt, DateTime UpdatedAt, RecruitmentChannel Channel, string? Subject);
 public record UpsertTemplateRequest([Required, MaxLength(200)] string Name, [Required] string Body, string? Category, string? MediaUrl, string? MediaType,
-    string? ProviderTemplateName, string? Language, List<string>? ProviderTemplateParams);
+    string? ProviderTemplateName, string? Language, List<string>? ProviderTemplateParams,
+    RecruitmentChannel Channel = RecruitmentChannel.WhatsApp, [MaxLength(300)] string? Subject = null);
 public record RenderPreviewRequest(Guid? TemplateId, string? Body, Guid? ContactId, Dictionary<string, string>? Variables);
 public record RenderPreviewResponse(string Text, IReadOnlyList<string> MissingVariables, IReadOnlyList<string> Variables);
 

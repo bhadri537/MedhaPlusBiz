@@ -221,7 +221,7 @@ public class ComplianceController(AppDbContext db, MessagingService messaging, I
         options.Value.RequireConsent,
         options.Value.DuplicateWindowHours,
         options.Value.OptOutKeywords,
-        optOutCount = await db.OptOuts.CountAsync(ct),
+        optOutCount = await db.OptOuts.CountAsync(o => o.Kind == OptOut.PhoneKind, ct),
         contactsWithoutConsent = await db.Contacts.CountAsync(c => !c.ConsentGiven, ct),
     };
 

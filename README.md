@@ -111,6 +111,17 @@ sudo bash deploy/server-setup.sh whatsapp.example.com
 
 It asks for the Meta app secret, generates all other secrets into `.env`, adds one site to the existing Caddyfile, checks the webhook and prints the callback URL and verify token for Meta. If the other app's deployment replaces its Caddyfile, run the script again or add the site to that app's own copy.
 
+## Tutor recruitment
+
+The **Tutor recruitment** page sends recruitment advertisements by email and WhatsApp to a separate list of tutors. It uses the same database, encryption, templates, sign-in and opt-out list as the rest of the app. Viewing needs any role; every change needs the Admin role.
+
+- **Contacts:** add, import (CSV, Excel, vCard) or copy from the Contacts page. Invalid emails and Indian mobile numbers are kept and flagged with a suggested correction, and are never messaged.
+- **Email:** sent in the background through any SMTP service. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `EMAIL_FROM` in `.env`. The connection must be encrypted (port 465, or STARTTLS on other ports). Every email has an unsubscribe link, which uses `PUBLIC_BASE_URL`. Temporary errors are tried 3 times.
+- **Bounces:** an address refused while sending is marked invalid at once. Bounces that arrive later are only known if the email service reports them: set `EMAIL_EVENTS_TOKEN`, then point the Brevo or SendGrid webhook at `/api/recruitment/email-events?token=<token>`. With a plain mailbox, later bounces arrive as emails in that mailbox.
+- **WhatsApp:** each message opens `https://wa.me/91…` with the text filled in. The admin sends it in WhatsApp and then confirms the result. Opening a link is recorded as "Link opened", never as sent.
+- **Batches:** up to 10 contacts, then a delay (5 minutes by default) counted from the last message opened. The limit of 100 to 500 WhatsApp messages applies to any 24 hours. The server enforces all three. One WhatsApp send can be in progress at a time.
+- **Safeguards:** consent is required (`Messaging:RequireConsent`), opt-outs cover both channels and survive deleting the contact, and the same address is not messaged twice on a channel within the duplicate period (7 days by default). These are checked again at the moment of sending. A STOP reply to a personal WhatsApp account is not seen by the app, so use **Opt out** on the contact.
+
 ## REST API
 
 Interactive documentation is at `/swagger`. All endpoints are under `/api` and accept either:
@@ -127,6 +138,7 @@ Interactive documentation is at `/swagger`. All endpoints are under `/api` and a
 | Bulk / group campaigns | `POST /api/campaigns` (`?autoApprove=true` to skip the review step), `GET /api/campaigns/{id}/messages` (preview), `POST /api/campaigns/{id}/approve`, `/cancel`, `/retry-failed`, `GET /api/campaigns/{id}/report?format=csv|json` |
 | Incoming & channels | `GET /api/messages/incoming`, `GET/POST /api/channels`, `POST /api/channels/{id}/import`, `GET /api/channels/messages`, `GET /api/channels/stats` |
 | Exports | `GET /api/exports/{dataset}?format=json|csv` (`channel-messages`, `outbound-messages`, `inbound-messages`, `contacts`), `GET /api/messages/export`, `GET /api/channels/messages/export`, export schedules under `/api/exports/schedules`, files under `/api/exports/files` |
+| Tutor recruitment | `/api/recruitment/contacts` (list, create, update, `/bulk`, `/import`, `/import-existing`), `POST /api/recruitment/send/preview`, `POST /api/recruitment/send`, `GET /api/recruitment/whatsapp-queue`, `POST /api/recruitment/messages/{id}/open-link` and `/result`, `POST /api/recruitment/messages/retry`, `GET /api/recruitment/messages`, `/summary`, `/audit`, `/settings` |
 | Reports | `GET /api/dashboard`, `GET /api/dashboard/report?format=csv|json` |
 | Admin | `/api/users`, `/api/api-keys`, `/api/webhooks`, `/api/providers`, `/api/compliance` |
 
@@ -191,6 +203,7 @@ All settings live in `backend/src/MedhaPlus.Api/appsettings.json` and can be ove
 | `Messaging:RequireConsent`, `DuplicateWindowHours` | `true`, `24` | Compliance rules |
 | `Messaging:MaxMessagesPerMinute`, `MaxAttempts`, `RetryBaseSeconds`, `MaxBatchSize` | `60`, `4`, `30`, `500` | Throughput and retries |
 | `WhatsApp:Meta:*` | empty | Cloud API credentials, API version, webhook verify token and app secret |
+| `Email:*` | empty | SMTP service for tutor recruitment; `Email:MaxPerMinute` (20) sets the pace |
 | `Channels:Categories` | Jobs, Offers, Events, News | Keyword rules for channel message categories |
 | `Storage:MediaPath`, `Storage:ExportPath` | `data/…` | Uploaded media and scheduled export files |
 | `Workers:Enabled` | `true` | Run background workers in this instance |

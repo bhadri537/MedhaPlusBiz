@@ -16,11 +16,12 @@ namespace MedhaPlus.Api.Controllers;
 public class TemplatesController(AppDbContext db) : ControllerBase
 {
     private static TemplateDto ToDto(MessageTemplate t) => new(t.Id, t.Name, t.Body, t.Category, t.MediaUrl, t.MediaType, t.ProviderTemplateName, t.Language,
-        t.ProviderTemplateParams, TemplateRenderer.ExtractVariables(t.Body).ToList(), t.CreatedAt, t.UpdatedAt);
+        t.ProviderTemplateParams, TemplateRenderer.ExtractVariables($"{t.Subject} {t.Body}").ToList(), t.CreatedAt, t.UpdatedAt, t.Channel, t.Subject);
 
+    /// <summary>List templates, optionally for one channel (WhatsApp or Email).</summary>
     [HttpGet]
-    public async Task<List<TemplateDto>> List(CancellationToken ct) =>
-        (await db.Templates.AsNoTracking().OrderBy(t => t.Name).ToListAsync(ct)).Select(ToDto).ToList();
+    public async Task<List<TemplateDto>> List([FromQuery] RecruitmentChannel? channel, CancellationToken ct) =>
+        (await db.Templates.AsNoTracking().Where(t => channel == null || t.Channel == channel).OrderBy(t => t.Name).ToListAsync(ct)).Select(ToDto).ToList();
 
     [HttpGet("{id:guid}")]
     public async Task<TemplateDto> Get(Guid id, CancellationToken ct) =>
@@ -78,8 +79,11 @@ public class TemplatesController(AppDbContext db) : ControllerBase
 
     private static void Apply(MessageTemplate t, UpsertTemplateRequest req)
     {
+        if (req.Channel == RecruitmentChannel.Email && string.IsNullOrWhiteSpace(req.Subject)) throw new ValidationException("An email template needs a subject.");
         t.Name = req.Name.Trim();
         t.Body = req.Body;
+        t.Channel = req.Channel;
+        t.Subject = req.Channel == RecruitmentChannel.Email && !string.IsNullOrWhiteSpace(req.Subject) ? req.Subject.Trim() : null;
         t.Category = req.Category;
         t.MediaUrl = string.IsNullOrWhiteSpace(req.MediaUrl) ? null : req.MediaUrl;
         t.MediaType = string.IsNullOrWhiteSpace(req.MediaType) ? null : req.MediaType;
