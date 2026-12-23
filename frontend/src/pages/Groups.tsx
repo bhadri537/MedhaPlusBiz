@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, qs } from '../api'
 import { useAuth } from '../auth'
 import { Empty, ErrorBanner, Field, Modal, Notice, PageHeader, StatusBadge, useAction, useLoad } from '../components/ui'
-import type { Contact, Group, GroupMember, GroupType, Paged, Provider } from '../types'
+import type { AutoGroupResult, Contact, Group, GroupMember, GroupType, Paged, Provider } from '../types'
 
 export default function GroupsPage() {
   const { canWrite } = useAuth()
@@ -11,6 +11,8 @@ export default function GroupsPage() {
   const groups = useLoad(() => api.get<Group[]>('/api/groups'))
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [automatic, setAutomatic] = useState(false)
+  const [version, setVersion] = useState(0)
   const selected = groups.data?.find((g) => g.id === selectedId) ?? groups.data?.[0] ?? null
 
   return (
@@ -20,9 +22,14 @@ export default function GroupsPage() {
         subtitle="App-managed groups send each member an individual, personalised message. WhatsApp groups use the official Meta Groups API."
         actions={
           canWrite && (
-            <button className="btn btn-primary" onClick={() => setCreating(true)}>
-              New group
-            </button>
+            <>
+              <button className="btn" onClick={() => setAutomatic(true)}>
+                Automatic groups
+              </button>
+              <button className="btn btn-primary" onClick={() => setCreating(true)}>
+                New group
+              </button>
+            </>
           )
         }
       />
@@ -36,7 +43,7 @@ export default function GroupsPage() {
                 <button className={selected?.id === g.id ? 'active' : ''} onClick={() => setSelectedId(g.id)}>
                   <span>{g.name}</span>
                   <span className="muted small">
-                    {g.memberCount} members · {g.type === 'AppManaged' ? 'App-managed' : 'WhatsApp group'}
+                    {g.memberCount} members · {g.isAutomatic ? 'Automatic' : g.type === 'AppManaged' ? 'App-managed' : 'WhatsApp group'}
                   </span>
                 </button>
               </li>
@@ -45,7 +52,7 @@ export default function GroupsPage() {
         </div>
         {selected && (
           <GroupDetail
-            key={selected.id}
+            key={`${selected.id}:${version}`}
             group={selected}
             canWrite={canWrite}
             onChanged={groups.reload}
@@ -53,6 +60,16 @@ export default function GroupsPage() {
           />
         )}
       </div>
+      {automatic && (
+        <AutomaticGroups
+          onClose={() => setAutomatic(false)}
+          onApplied={() => {
+            setAutomatic(false)
+            setVersion((v) => v + 1)
+            groups.reload()
+          }}
+        />
+      )}
       {creating && (
         <CreateGroup
           onClose={() => setCreating(false)}
@@ -237,6 +254,55 @@ export function ContactPicker({ exclude, onClose, onPick }: { exclude?: Set<stri
         </button>
         <button className="btn btn-primary" disabled={picked.size === 0} onClick={() => onPick([...picked])}>
           Add {picked.size || ''}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+function AutomaticGroups({ onClose, onApplied }: { onClose: () => void; onApplied: () => void }) {
+  const plan = useLoad(() => api.get<AutoGroupResult>('/api/groups/automatic'))
+  const { busy, error, run } = useAction()
+  const apply = async () => {
+    if (await run(() => api.post<AutoGroupResult>('/api/groups/automatic'))) onApplied()
+  }
+  return (
+    <Modal title="Automatic groups" onClose={onClose}>
+      <p className="muted">
+        Each contact is placed in one group: the most specific combination of city, class and subject that enough contacts share. Small places are
+        combined by state. Updating replaces any changes made by hand to these groups. Groups you created yourself stay as they are.
+      </p>
+      <ErrorBanner error={plan.error || error} />
+      {plan.data?.groups.length === 0 && <Empty>Add contacts first.</Empty>}
+      {plan.data && plan.data.groups.length > 0 && (
+        <div className="table-wrap">
+          <table className="table compact">
+            <thead>
+              <tr>
+                <th>Group</th>
+                <th className="num">Contacts</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {plan.data.groups.map((g) => (
+                <tr key={g.name}>
+                  <td>{g.name}</td>
+                  <td className="num">{g.members}</td>
+                  <td>{g.isNew && <span className="badge badge-info">New</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {plan.data && plan.data.removed.length > 0 && <Notice kind="warn">No longer needed and will be deleted: {plan.data.removed.join(', ')}</Notice>}
+      <div className="form-actions">
+        <button className="btn" onClick={onClose}>
+          Cancel
+        </button>
+        <button className="btn btn-primary" disabled={busy || !plan.data?.groups.length} onClick={apply}>
+          {busy ? 'Updating…' : 'Create or update groups'}
         </button>
       </div>
     </Modal>

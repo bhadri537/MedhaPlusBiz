@@ -1,17 +1,64 @@
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, download, qs } from '../api'
 import { useAuth } from '../auth'
-import { Empty, ErrorBanner, Field, Modal, Notice, PageHeader, Pager, useAction, useLoad } from '../components/ui'
-import type { Contact, Group, ImportResult, Paged } from '../types'
+import { Empty, ErrorBanner, Field, Modal, Notice, PageHeader, Pager, StatusBadge, fmtDate, useAction, useLoad } from '../components/ui'
+import type { Contact, ContactFields, Group, ImportResult, Paged, VerifyResult } from '../types'
+
+const COLUMNS: { key: string; label: string; render: (c: Contact) => ReactNode }[] = [
+  {
+    key: 'email', label: 'Email',
+    render: (c) => (
+      <>
+        {c.email ?? '—'}
+        {c.emailIssue && (
+          <div className="issue">
+            {c.emailIssue}
+            {c.emailSuggestion && <>. Did you mean {c.emailSuggestion}?</>}
+          </div>
+        )}
+      </>
+    ),
+  },
+  { key: 'city', label: 'City', render: (c) => c.city ?? '—' },
+  { key: 'state', label: 'State', render: (c) => c.state ?? '—' },
+  { key: 'class', label: 'Class / degree', render: (c) => [c.schoolClass, c.degreeClass].filter(Boolean).join(', ') || '—' },
+  { key: 'subject', label: 'Subject', render: (c) => c.subject ?? '—' },
+  { key: 'groups', label: 'Groups', render: () => null },
+  { key: 'pincode', label: 'Pincode', render: (c) => c.pincode ?? '—' },
+  { key: 'address', label: 'Address', render: (c) => c.address ?? '—' },
+  { key: 'fatherName', label: "Father's name", render: (c) => c.fatherName ?? '—' },
+  { key: 'dateOfBirth', label: 'Date of birth', render: (c) => c.dateOfBirth ?? '—' },
+  { key: 'gender', label: 'Gender', render: (c) => c.gender ?? '—' },
+]
+const DEFAULT_COLUMNS = ['email', 'city', 'class', 'subject', 'groups']
+const COLUMNS_KEY = 'medhaplus.contactColumns'
+
+function savedColumns(): string[] {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? 'null')
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : DEFAULT_COLUMNS
+  } catch {
+    return DEFAULT_COLUMNS
+  }
+}
+
+/** "KeySkills" is shown as "Key Skills". */
+const fieldLabel = (key: string) => key.replace(/([a-z])([A-Z0-9])/g, '$1 $2')
 
 export default function ContactsPage() {
-  const { canWrite } = useAuth()
+  const { canWrite, isAdmin } = useAuth()
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState('')
   const [groupId, setGroupId] = useState('')
   const [consent, setConsent] = useState('')
+  const [status, setStatus] = useState('')
+  const [city, setCity] = useState('')
+  const [subject, setSubject] = useState('')
+  const [classOrDegree, setClassOrDegree] = useState('')
+  const [columns, setColumns] = useState(savedColumns)
+  const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null)
   const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [editing, setEditing] = useState<Contact | 'new' | null>(null)
@@ -19,9 +66,10 @@ export default function ContactsPage() {
   const action = useAction()
 
   const groups = useLoad(() => api.get<Group[]>('/api/groups'))
+  const fields = useLoad(() => api.get<ContactFields>('/api/contacts/fields'))
   const list = useLoad(
-    () => api.get<Paged<Contact>>(`/api/contacts${qs({ search: query, groupId, consent, page, pageSize: 25 })}`),
-    [query, groupId, consent, page],
+    () => api.get<Paged<Contact>>(`/api/contacts${qs({ search: query, groupId, consent, city, subject, classOrDegree, page, pageSize: 25, ...(status === 'issues' ? { issues: true } : { status }) })}`),
+    [query, groupId, consent, status, city, subject, classOrDegree, page],
   )
 
   const toggle = (id: string) =>
@@ -32,19 +80,46 @@ export default function ContactsPage() {
       return n
     })
 
+  const reload = () => {
+    list.reload()
+    groups.reload()
+    fields.reload()
+  }
+
+  const toggleColumn = (key: string) => {
+    const next = columns.includes(key) ? columns.filter((k) => k !== key) : [...columns, key]
+    setColumns(next)
+    localStorage.setItem(COLUMNS_KEY, JSON.stringify(next))
+  }
+
+  const verify = async (ids: string[]) => {
+    setVerifyResult(null)
+    const r = await action.run(() => api.post<VerifyResult>('/api/contacts/verify', { ids }))
+    if (r) {
+      setVerifyResult(r)
+      setSelected(new Set())
+    }
+    reload()
+  }
+
+  const returnToReview = async (id: string) => {
+    setVerifyResult(null)
+    await action.run(() => api.post('/api/contacts/return-to-review', { ids: [id] }))
+    reload()
+  }
+
   const addToGroup = async (gid: string) => {
     if (!gid) return
     await action.run(() => api.post(`/api/groups/${gid}/members`, { ids: [...selected] }))
     setSelected(new Set())
-    list.reload()
-    groups.reload()
+    reload()
   }
 
   const bulkDelete = async () => {
     if (!confirm(`Delete ${selected.size} contacts? This cannot be undone.`)) return
     await action.run(() => api.post('/api/contacts/bulk-delete', { ids: [...selected] }))
     setSelected(new Set())
-    list.reload()
+    reload()
   }
 
   const optToggle = async (c: Contact) => {
@@ -56,6 +131,21 @@ export default function ContactsPage() {
     }
     list.reload()
   }
+
+  const shown = [
+    ...COLUMNS.filter((c) => columns.includes(c.key)),
+    ...(fields.data?.customFields ?? [])
+      .filter((k) => columns.includes(`custom:${k}`))
+      .map((k) => ({ key: `custom:${k}`, label: fieldLabel(k), render: (c: Contact): ReactNode => c.attributes[k] ?? '—' })),
+  ]
+  const filter = (label: string, all: string, value: string, set: (v: string) => void, options: string[] = []) => (
+    <select aria-label={label} value={value} onChange={(e) => { set(e.target.value); setPage(1) }}>
+      <option value="">{all}</option>
+      {options.map((o) => (
+        <option key={o}>{o}</option>
+      ))}
+    </select>
+  )
 
   const groupName = (id: string) => groups.data?.find((g) => g.id === id)?.name ?? ''
 
@@ -81,6 +171,24 @@ export default function ContactsPage() {
         }
       />
       <ErrorBanner error={list.error || action.error} />
+      {verifyResult && (
+        <Notice kind={verifyResult.failed.length ? 'warn' : 'success'}>
+          <div>
+            {verifyResult.verified} verified.
+            {verifyResult.failed.length > 0 && ` ${verifyResult.failed.length} still in review because a check failed:`}
+          </div>
+          {verifyResult.failed.length > 0 && (
+            <ul className="small">
+              {verifyResult.failed.slice(0, 10).map((f) => (
+                <li key={f.id}>
+                  {f.name}: {f.reason}
+                </li>
+              ))}
+              {verifyResult.failed.length > 10 && <li>…and {verifyResult.failed.length - 10} more</li>}
+            </ul>
+          )}
+        </Notice>
+      )}
 
       <form
         className="filters"
@@ -104,7 +212,27 @@ export default function ContactsPage() {
           <option value="true">Consent given</option>
           <option value="false">No consent</option>
         </select>
+        <select aria-label="Status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1) }}>
+          <option value="">Any status</option>
+          <option value="InReview">In review{fields.data ? ` (${fields.data.inReview})` : ''}</option>
+          <option value="Verified">Verified</option>
+          <option value="issues">Invalid phone or email{fields.data ? ` (${fields.data.withIssues})` : ''}</option>
+        </select>
+        {filter('City', 'All cities', city, setCity, fields.data?.cities)}
+        {filter('Class or degree', 'All classes', classOrDegree, setClassOrDegree, fields.data?.classes)}
+        {filter('Subject', 'All subjects', subject, setSubject, fields.data?.subjects)}
         <button className="btn">Search</button>
+        <details className="columns-menu">
+          <summary className="btn">Columns</summary>
+          <div className="menu">
+            {[...COLUMNS, ...(fields.data?.customFields ?? []).map((k) => ({ key: `custom:${k}`, label: fieldLabel(k) }))].map((c) => (
+              <label key={c.key} className="checkbox">
+                <input type="checkbox" checked={columns.includes(c.key)} onChange={() => toggleColumn(c.key)} />
+                {c.label}
+              </label>
+            ))}
+          </div>
+        </details>
       </form>
 
       {selected.size > 0 && canWrite && (
@@ -113,6 +241,11 @@ export default function ContactsPage() {
           <button className="btn btn-sm btn-primary" onClick={() => navigate('/send', { state: { contactIds: [...selected] } })}>
             Message selected
           </button>
+          {isAdmin && (
+            <button className="btn btn-sm" disabled={action.busy} onClick={() => verify([...selected])}>
+              Mark verified
+            </button>
+          )}
           <select defaultValue="" onChange={(e) => addToGroup(e.target.value)}>
             <option value="" disabled>
               Add to group…
@@ -159,9 +292,12 @@ export default function ContactsPage() {
                   )}
                   <th>Name</th>
                   <th>Phone</th>
-                  <th className="hide-sm">Email</th>
-                  <th className="hide-sm">City</th>
-                  <th className="hide-sm">Groups</th>
+                  <th>Status</th>
+                  {shown.map((col) => (
+                    <th key={col.key} className="hide-sm">
+                      {col.label}
+                    </th>
+                  ))}
                   <th>Consent</th>
                   {canWrite && <th />}
                 </tr>
@@ -184,10 +320,23 @@ export default function ContactsPage() {
                         ))}
                       </div>
                     </td>
-                    <td className="mono">{c.phone}</td>
-                    <td className="hide-sm">{c.email ?? '—'}</td>
-                    <td className="hide-sm">{c.city ?? '—'}</td>
-                    <td className="hide-sm small">{c.groupIds.map(groupName).filter(Boolean).join(', ') || '—'}</td>
+                    <td>
+                      <span className="mono">{c.phone}</span>
+                      {c.phoneIssue && <div className="issue">{c.phoneIssue}</div>}
+                    </td>
+                    <td>
+                      <StatusBadge status={c.status} />
+                      {c.verifiedAt && (
+                        <div className="muted small" title={`Verified by ${c.verifiedBy ?? 'unknown'}`}>
+                          {fmtDate(c.verifiedAt)}
+                        </div>
+                      )}
+                    </td>
+                    {shown.map((col) => (
+                      <td key={col.key} className="hide-sm wrap">
+                        {col.key === 'groups' ? c.groupIds.map(groupName).filter(Boolean).join(', ') || '—' : col.render(c)}
+                      </td>
+                    ))}
                     <td>
                       {c.optedOutAt ? (
                         <span className="badge badge-bad">Opted out</span>
@@ -199,6 +348,16 @@ export default function ContactsPage() {
                     </td>
                     {canWrite && (
                       <td className="row-actions">
+                        {isAdmin &&
+                          (c.status === 'Verified' ? (
+                            <button className="btn btn-sm" onClick={() => returnToReview(c.id)}>
+                              Back to review
+                            </button>
+                          ) : (
+                            <button className="btn btn-sm btn-primary" disabled={action.busy} onClick={() => verify([c.id])}>
+                              Verify
+                            </button>
+                          ))}
                         <button className="btn btn-sm" onClick={() => setEditing(c)}>
                           Edit
                         </button>
@@ -223,8 +382,7 @@ export default function ContactsPage() {
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null)
-            list.reload()
-            groups.reload()
+            reload()
           }}
         />
       )}
@@ -233,8 +391,7 @@ export default function ContactsPage() {
           groups={groups.data ?? []}
           onClose={() => setImporting(false)}
           onDone={() => {
-            list.reload()
-            groups.reload()
+            reload()
           }}
         />
       )}
@@ -247,6 +404,16 @@ function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact |
   const [phone, setPhone] = useState(contact?.phone ?? '')
   const [email, setEmail] = useState(contact?.email ?? '')
   const [city, setCity] = useState(contact?.city ?? '')
+  const [profile, setProfile] = useState({
+    state: contact?.state ?? '', pincode: contact?.pincode ?? '', address: contact?.address ?? '', schoolClass: contact?.schoolClass ?? '',
+    degreeClass: contact?.degreeClass ?? '', subject: contact?.subject ?? '', fatherName: contact?.fatherName ?? '',
+    dateOfBirth: contact?.dateOfBirth ?? '', gender: contact?.gender ?? '',
+  })
+  const input = (key: keyof typeof profile, label: string, hint?: string, type = 'text') => (
+    <Field label={label} hint={hint}>
+      <input type={type} value={profile[key]} onChange={(e) => setProfile({ ...profile, [key]: e.target.value })} />
+    </Field>
+  )
   const [tags, setTags] = useState(contact?.tags.join(', ') ?? '')
   const [consent, setConsent] = useState(contact?.consentGiven ?? false)
   const [groupIds, setGroupIds] = useState<string[]>(contact?.groupIds ?? [])
@@ -256,6 +423,7 @@ function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact |
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     const body = {
+      ...Object.fromEntries(Object.entries(profile).map(([k, v]) => [k, v || null])),
       name, phone, email: email || null, city: city || null, consentGiven: consent, groupIds,
       tags: tags.split(',').map((t) => t.trim()).filter(Boolean),
       attributes: Object.fromEntries(attrs.filter(([k]) => k.trim())),
@@ -284,6 +452,21 @@ function ContactForm({ contact, groups, onClose, onSaved }: { contact: Contact |
             <input value={city} onChange={(e) => setCity(e.target.value)} />
           </Field>
         </div>
+        <div className="form-row">
+          {input('state', 'State')}
+          {input('pincode', 'Pincode')}
+        </div>
+        <div className="form-row">
+          {input('schoolClass', 'School class', '1 to 12')}
+          {input('degreeClass', 'Degree class', 'For example B.Com')}
+          {input('subject', 'Subject')}
+        </div>
+        <div className="form-row">
+          {input('fatherName', "Father's name")}
+          {input('dateOfBirth', 'Date of birth', undefined, 'date')}
+          {input('gender', 'Gender')}
+        </div>
+        {input('address', 'Address')}
         <Field label="Tags" hint="Comma separated">
           <input value={tags} onChange={(e) => setTags(e.target.value)} />
         </Field>
@@ -339,6 +522,7 @@ function ImportDialog({ groups, onClose, onDone }: { groups: Group[]; onClose: (
   const [groupId, setGroupId] = useState('')
   const [consent, setConsent] = useState(false)
   const [tags, setTags] = useState('')
+  const [updateGroups, setUpdateGroups] = useState(true)
   const [result, setResult] = useState<ImportResult | null>(null)
   const { busy, error, run } = useAction()
 
@@ -349,6 +533,7 @@ function ImportDialog({ groups, onClose, onDone }: { groups: Group[]; onClose: (
     form.append('file', file)
     if (groupId) form.append('groupId', groupId)
     form.append('consentGiven', String(consent))
+    form.append('updateGroups', String(updateGroups))
     if (tags) form.append('tags', tags)
     const r = await run(() => api.upload<ImportResult>('/api/contacts/import', form))
     if (r) {
@@ -361,8 +546,10 @@ function ImportDialog({ groups, onClose, onDone }: { groups: Group[]; onClose: (
     <Modal title="Import contacts" onClose={onClose}>
       <form onSubmit={submit} className="form">
         <p className="muted">
-          Upload a CSV, Excel (.xlsx) or vCard (.vcf) file exported from your phone. Columns named Name, Phone, Email and City are detected
-          automatically; any other column (for example Company) becomes a placeholder such as {'{Company}'}.{' '}
+          Upload a CSV, Excel (.xlsx) or vCard (.vcf) file exported from your phone. Name, phone, email, place, class, degree and
+          subject columns are detected automatically. Any other column (for example Company) is kept as a custom field and becomes a placeholder such
+          as {'{Company}'}. A phone number or email that is already in your contacts is never added twice, and new or changed contacts are{' '}
+          <strong>In review</strong> until an admin verifies them.{' '}
           <a href="/api/contacts/import/sample">Download a sample CSV</a>.
         </p>
         <ErrorBanner error={error} />
@@ -388,9 +575,22 @@ function ImportDialog({ groups, onClose, onDone }: { groups: Group[]; onClose: (
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
           Everyone in this file agreed to receive WhatsApp messages (otherwise a "Consent" column with yes/no is used)
         </label>
+        <label className="checkbox">
+          <input type="checkbox" checked={updateGroups} onChange={(e) => setUpdateGroups(e.target.checked)} />
+          Update the automatic groups by city, class and subject
+        </label>
         {result && (
           <Notice kind="success">
-            Imported: {result.created} new, {result.updated} updated, {result.skipped} skipped.
+            Imported: {result.created} new, {result.updated} updated, {result.unchanged ?? 0} already up to date, {result.skipped} skipped.
+            {result.groups && ` ${result.groups.groups.length} automatic groups are up to date.`}
+            {(result.warnings?.length ?? 0) > 0 && (
+              <ul className="small">
+                {result.warnings?.slice(0, 10).map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+                {(result.warnings?.length ?? 0) > 10 && <li>…and {(result.warnings?.length ?? 0) - 10} more to check</li>}
+              </ul>
+            )}
             {result.errors.length > 0 && (
               <ul className="small">
                 {result.errors.slice(0, 10).map((er) => (

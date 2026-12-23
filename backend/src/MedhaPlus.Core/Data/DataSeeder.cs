@@ -1,4 +1,5 @@
 using MedhaPlus.Core.Channels;
+using MedhaPlus.Core.Contacts;
 using MedhaPlus.Core.Domain;
 using MedhaPlus.Core.Security;
 using Microsoft.AspNetCore.Identity;
@@ -9,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace MedhaPlus.Core.Data;
 
 /// <summary>Applies migrations, creates the first admin user and (optionally) demo data.</summary>
-public class DataSeeder(AppDbContext db, IHasher hasher, ChannelService channels, IConfiguration config, ILogger<DataSeeder> logger)
+public class DataSeeder(AppDbContext db, IHasher hasher, ChannelService channels, ContactVerificationService verification, IConfiguration config, ILogger<DataSeeder> logger)
 {
     public async Task SeedAsync(CancellationToken ct = default)
     {
@@ -32,6 +33,9 @@ public class DataSeeder(AppDbContext db, IHasher hasher, ChannelService channels
             await SeedSampleDataAsync(ct);
             logger.LogInformation("Sample data created");
         }
+
+        var count = await verification.CheckExistingAsync(ct);
+        if (count > 0) logger.LogInformation("Checked the phone number and email of {Count} contacts", count);
     }
 
     private async Task SeedSampleDataAsync(CancellationToken ct)

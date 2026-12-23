@@ -20,6 +20,22 @@ export interface Contact {
   phone: string
   email?: string | null
   city?: string | null
+  state?: string | null
+  pincode?: string | null
+  address?: string | null
+  schoolClass?: string | null
+  degreeClass?: string | null
+  subject?: string | null
+  fatherName?: string | null
+  dateOfBirth?: string | null
+  gender?: string | null
+  status: 'InReview' | 'Verified'
+  verifiedAt?: string | null
+  verifiedBy?: string | null
+  phoneIssue?: string | null
+  emailIssue?: string | null
+  emailSuggestion?: string | null
+  checkedAt?: string | null
   attributes: Record<string, string>
   tags: string[]
   consentGiven: boolean
@@ -29,6 +45,28 @@ export interface Contact {
   createdAt: string
   updatedAt: string
   groupIds: string[]
+}
+
+export interface ContactFields {
+  cities: string[]
+  states: string[]
+  subjects: string[]
+  classes: string[]
+  customFields: string[]
+  inReview: number
+  withIssues: number
+}
+
+export interface VerifyResult {
+  verified: number
+  failed: { id: string; name: string; reason: string }[]
+}
+
+export interface AutoGroupResult {
+  groups: { name: string; description: string; members: number; isNew: boolean }[]
+  removed: string[]
+  contacts: number
+  unassigned: number
 }
 
 export type GroupType = 'AppManaged' | 'WhatsAppGroup'
@@ -43,6 +81,7 @@ export interface Group {
   joinApprovalRequired: boolean
   memberCount: number
   createdAt: string
+  isAutomatic: boolean
 }
 
 export interface GroupMember {
@@ -263,6 +302,9 @@ export interface ImportResult {
   updated: number
   skipped: number
   errors: string[]
+  unchanged?: number
+  warnings?: string[]
+  groups?: AutoGroupResult | null
 }
 
 export type RecruitmentChannel = 'Email' | 'WhatsApp'

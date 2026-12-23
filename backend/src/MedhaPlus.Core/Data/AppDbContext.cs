@@ -61,7 +61,19 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IFieldEncrypto
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Phone).HasConversion(encrypted);
             e.Property(x => x.Email).HasConversion(encryptedNullable);
+            e.Property(x => x.Address).HasConversion(encryptedNullable);
+            e.Property(x => x.FatherName).HasConversion(encryptedNullable);
+            e.Property(x => x.DateOfBirth).HasConversion(encryptedNullable);
             e.Property(x => x.City).HasMaxLength(120);
+            e.Property(x => x.State).HasMaxLength(120);
+            e.Property(x => x.Pincode).HasMaxLength(16);
+            e.Property(x => x.SchoolClass).HasMaxLength(16);
+            e.Property(x => x.DegreeClass).HasMaxLength(120);
+            e.Property(x => x.Subject).HasMaxLength(120);
+            e.Property(x => x.Gender).HasMaxLength(32);
+            e.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).HasDefaultValue(ContactStatus.InReview).HasSentinel((ContactStatus)(-1));
+            e.HasIndex(x => x.EmailHash).IsUnique();
+            e.HasIndex(x => x.Status);
             e.Property(x => x.Attributes).HasColumnType("jsonb").HasConversion(JsonConverter<Dictionary<string, string>>(), DictionaryComparer());
             e.HasIndex(x => x.PhoneHash).IsUnique();
             e.HasIndex(x => x.Name);
@@ -71,6 +83,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, IFieldEncrypto
         {
             e.Property(x => x.Name).HasMaxLength(200);
             e.Property(x => x.Type).HasConversion<string>().HasMaxLength(32);
+            e.HasIndex(x => x.AutoRule).IsUnique();
             e.HasIndex(x => x.Name).IsUnique();
         });
 

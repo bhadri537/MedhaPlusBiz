@@ -54,6 +54,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ApiKeyService>();
         services.AddScoped<MessagingService>();
         services.AddScoped<ContactImportService>();
+        services.AddScoped<ContactVerificationService>();
+        services.AddScoped<AutoGroupService>();
         services.AddScoped<GroupService>();
         services.AddScoped<ChannelService>();
         services.AddScoped<ExportService>();

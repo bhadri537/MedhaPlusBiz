@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using MedhaPlus.Core.Domain;
+using MedhaPlus.Core.Recruitment;
 
 namespace MedhaPlus.Api.Contracts;
 
@@ -12,10 +13,15 @@ public record UserDto(Guid Id, string Email, string DisplayName, string Role, bo
 public record CreateUserRequest([Required, EmailAddress] string Email, [Required] string DisplayName, [Required, MinLength(8)] string Password, [Required] string Role);
 public record UpdateUserRequest(string? DisplayName, string? Role, bool? IsActive, [MinLength(8)] string? Password);
 
-public record ContactDto(Guid Id, string Name, string Phone, string? Email, string? City, Dictionary<string, string> Attributes, List<string> Tags,
+public record ContactDto(Guid Id, string Name, string Phone, string? Email, string? City, string? State, string? Pincode, string? Address,
+    string? SchoolClass, string? DegreeClass, string? Subject, string? FatherName, string? DateOfBirth, string? Gender,
+    ContactStatus Status, DateTime? VerifiedAt, string? VerifiedBy, string? PhoneIssue, string? EmailIssue, string? EmailSuggestion, DateTime? CheckedAt,
+    Dictionary<string, string> Attributes, List<string> Tags,
     bool ConsentGiven, string? ConsentSource, DateTime? ConsentAt, DateTime? OptedOutAt, DateTime CreatedAt, DateTime UpdatedAt, List<Guid> GroupIds)
 {
-    public static ContactDto From(Contact c) => new(c.Id, c.Name, c.Phone, c.Email, c.City, c.Attributes, c.Tags, c.ConsentGiven, c.ConsentSource,
+    public static ContactDto From(Contact c) => new(c.Id, c.Name, c.Phone, c.Email, c.City, c.State, c.Pincode, c.Address, c.SchoolClass, c.DegreeClass,
+        c.Subject, c.FatherName, c.DateOfBirth, c.Gender, c.Status, c.VerifiedAt, c.VerifiedBy, c.PhoneIssue, c.EmailIssue,
+        c.EmailIssue is null ? null : RecruitmentValidator.CheckEmail(c.Email).Suggestion, c.CheckedAt, c.Attributes, c.Tags, c.ConsentGiven, c.ConsentSource,
         c.ConsentAt, c.OptedOutAt, c.CreatedAt, c.UpdatedAt, c.Memberships.Select(m => m.GroupId).ToList());
 }
 public record UpsertContactRequest(
@@ -27,11 +33,23 @@ public record UpsertContactRequest(
     List<string>? Tags,
     bool ConsentGiven,
     string? ConsentSource,
-    List<Guid>? GroupIds);
+    List<Guid>? GroupIds,
+    [MaxLength(120)] string? State = null,
+    [MaxLength(16)] string? Pincode = null,
+    [MaxLength(500)] string? Address = null,
+    [MaxLength(40)] string? SchoolClass = null,
+    [MaxLength(120)] string? DegreeClass = null,
+    [MaxLength(120)] string? Subject = null,
+    [MaxLength(200)] string? FatherName = null,
+    string? DateOfBirth = null,
+    [MaxLength(32)] string? Gender = null);
+/// <summary>Values used in the contact filters, and the names of all custom fields.</summary>
+public record ContactFieldsDto(List<string> Cities, List<string> States, List<string> Subjects, List<string> Classes, List<string> CustomFields, int InReview, int WithIssues);
+public record ContactImportResponse(int Created, int Updated, int Unchanged, int Skipped, List<string> Errors, List<string> Warnings, MedhaPlus.Core.Contacts.AutoGroupResult? Groups);
 public record OptOutRequest(string? Reason);
 public record BulkIdsRequest([Required] List<Guid> Ids);
 
-public record GroupDto(Guid Id, string Name, string? Description, GroupType Type, string? ExternalGroupId, string? InviteLink, bool JoinApprovalRequired, int MemberCount, DateTime CreatedAt);
+public record GroupDto(Guid Id, string Name, string? Description, GroupType Type, string? ExternalGroupId, string? InviteLink, bool JoinApprovalRequired, int MemberCount, DateTime CreatedAt, bool IsAutomatic = false);
 public record GroupMemberDto(Guid ContactId, string Name, string Phone, string? City, bool ConsentGiven, DateTime? OptedOutAt, InviteStatus InviteStatus, DateTime AddedAt);
 public record CreateGroupRequest([Required, MaxLength(200)] string Name, string? Description, GroupType Type = GroupType.AppManaged, bool JoinApprovalRequired = false, List<Guid>? ContactIds = null);
 public record UpdateGroupRequest([Required, MaxLength(200)] string Name, string? Description);

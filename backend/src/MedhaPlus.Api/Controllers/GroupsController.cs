@@ -20,13 +20,13 @@ public class GroupsController(AppDbContext db, GroupService groups, MessagingSer
     [HttpGet]
     public async Task<List<GroupDto>> List(CancellationToken ct) =>
         await db.Groups.AsNoTracking().OrderBy(g => g.Name)
-            .Select(g => new GroupDto(g.Id, g.Name, g.Description, g.Type, g.ExternalGroupId, g.InviteLink, g.JoinApprovalRequired, g.Members.Count, g.CreatedAt))
+            .Select(g => new GroupDto(g.Id, g.Name, g.Description, g.Type, g.ExternalGroupId, g.InviteLink, g.JoinApprovalRequired, g.Members.Count, g.CreatedAt, g.AutoRule != null))
             .ToListAsync(ct);
 
     [HttpGet("{id:guid}")]
     public async Task<GroupDto> Get(Guid id, CancellationToken ct) =>
         await db.Groups.AsNoTracking().Where(g => g.Id == id)
-            .Select(g => new GroupDto(g.Id, g.Name, g.Description, g.Type, g.ExternalGroupId, g.InviteLink, g.JoinApprovalRequired, g.Members.Count, g.CreatedAt))
+            .Select(g => new GroupDto(g.Id, g.Name, g.Description, g.Type, g.ExternalGroupId, g.InviteLink, g.JoinApprovalRequired, g.Members.Count, g.CreatedAt, g.AutoRule != null))
             .FirstOrDefaultAsync(ct) ?? throw new NotFoundException("Group not found.");
 
     /// <summary>
@@ -40,6 +40,15 @@ public class GroupsController(AppDbContext db, GroupService groups, MessagingSer
         var g = await groups.CreateAsync(req.Name, req.Description, req.Type, req.JoinApprovalRequired, req.ContactIds, ct);
         return CreatedAtAction(nameof(Get), new { id = g.Id }, await Get(g.Id, ct));
     }
+
+    /// <summary>Shows the automatic groups for the current contacts without saving them.</summary>
+    [HttpGet("automatic")]
+    public Task<AutoGroupResult> PreviewAutomatic([FromServices] AutoGroupService auto, CancellationToken ct) => auto.RunAsync(false, ct);
+
+    /// <summary>Creates or updates the automatic groups. Each contact is placed in the most specific group of city, class and subject.</summary>
+    [HttpPost("automatic")]
+    [Authorize(Policy = Policies.Write)]
+    public Task<AutoGroupResult> ApplyAutomatic([FromServices] AutoGroupService auto, CancellationToken ct) => auto.RunAsync(true, ct);
 
     [HttpPut("{id:guid}")]
     [Authorize(Policy = Policies.Write)]

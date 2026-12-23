@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using ClosedXML.Excel;
 using CsvHelper;
 using CsvHelper.Configuration;
@@ -14,10 +15,10 @@ public record ImportRow(int Line, Dictionary<string, string> Fields);
 
 public record ImportOptions(Guid? GroupId, bool ConsentGiven, string? ConsentSource, bool UpdateExisting = true, List<string>? Tags = null);
 
-public record ImportResult(int Created, int Updated, int Skipped, List<string> Errors);
+public record ImportResult(int Created, int Updated, int Skipped, List<string> Errors, int Unchanged = 0, List<string>? Warnings = null);
 
 /// <summary>Imports contacts from CSV, Excel (.xlsx) or vCard (.vcf, exported from a phone's address book).</summary>
-public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHasher hasher)
+public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHasher hasher, ContactVerificationService verification)
 {
     internal static readonly string[] NameKeys = ["name", "full name", "fullname", "contact name", "display name"];
     internal static readonly string[] FirstNameKeys = ["first name", "firstname", "given name"];
@@ -26,7 +27,26 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
     internal static readonly string[] EmailKeys = ["email", "e-mail", "email address", "e-mail 1 - value", "mail"];
     internal static readonly string[] CityKeys = ["city", "town", "location"];
     private static readonly string[] TagKeys = ["tags", "labels", "group membership"];
-    internal static readonly string[] ConsentKeys = ["consent", "opted in", "optin", "opt-in"];
+    internal static readonly string[] ConsentKeys = ["consent", "opted in", "optin", "opt-in", "consentgiven", "consent given"];
+    private static readonly string[] ConsentAtKeys = ["consentat", "consent date"];
+    private static readonly string[] OptedOutKeys = ["optedoutat", "opted out"];
+    private static readonly string[] DistrictKeys = ["district"];
+    private static readonly string[] StateKeys = ["state", "province"];
+    private static readonly string[] PincodeKeys = ["pincode", "pin code", "pin", "postal code", "zip"];
+    private static readonly string[] AddressKeys = ["address", "postal address", "residential address"];
+    private static readonly string[] SchoolClassKeys = ["schoolclass", "school class", "class", "grade", "standard", "std"];
+    private static readonly string[] DegreeKeys = ["degreeclass", "degree class", "degree", "course", "course(highest_education)", "qualification", "highest qualification"];
+    private static readonly string[] SubjectKeys = ["subject", "subjects", "specialization", "specialisation", "specialization(highest_education)", "stream"];
+    private static readonly string[] FatherKeys = ["fathername", "father name", "father's name", "fathers name", "parent name"];
+    private static readonly string[] BirthKeys = ["dateofbirth", "date of birth", "dob", "birth date"];
+    private static readonly string[] GenderKeys = ["gender", "sex"];
+    /// <summary>Columns in the app's own export that are set by the app, so a file can't mark its contacts as verified.</summary>
+    private static readonly string[] IgnoredKeys = ["id", "status", "verifiedat", "verifiedby", "phoneissue", "emailissue", "attributes"];
+    private static readonly HashSet<string> KnownKeys = new(new[]
+    {
+        NameKeys, FirstNameKeys, LastNameKeys, PhoneKeys, EmailKeys, CityKeys, TagKeys, ConsentKeys, ConsentAtKeys, OptedOutKeys, DistrictKeys, StateKeys,
+        PincodeKeys, AddressKeys, SchoolClassKeys, DegreeKeys, SubjectKeys, FatherKeys, BirthKeys, GenderKeys, IgnoredKeys
+    }.SelectMany(k => k), StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyList<ImportRow> Parse(Stream stream, string fileName)
     {
@@ -52,15 +72,23 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
         if (options.GroupId is { } gid)
             group = await db.Groups.FirstOrDefaultAsync(g => g.Id == gid, ct) ?? throw new NotFoundException("Group not found.");
 
-        int created = 0, updated = 0, skipped = 0;
+        int created = 0, updated = 0, unchanged = 0, skipped = 0;
         var errors = new List<string>();
+        var warnings = new List<string>();
         var seen = new HashSet<string>();
-        var parsed = new List<(ImportRow row, string phone, string hash)>();
+        var parsed = new List<(ImportRow row, string phone, string hash, string? originalPhone)>();
 
         foreach (var row in rows)
         {
             var rawPhone = Pick(row.Fields, PhoneKeys);
             var phone = phones.Normalize(rawPhone);
+            string? original = null;
+            if (phone is null && FindMobile(rawPhone) is { } found)
+            {
+                phone = found;
+                original = rawPhone;
+                warnings.Add($"Line {row.Line}: used {found} from '{rawPhone}'");
+            }
             if (phone is null)
             {
                 skipped++;
@@ -74,28 +102,32 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
                 errors.Add($"Line {row.Line}: duplicate phone in file");
                 continue;
             }
-            parsed.Add((row, phone, hash));
+            parsed.Add((row, phone, hash, original));
         }
 
         var hashes = parsed.Select(p => p.hash).ToList();
         var existing = await db.Contacts.Where(c => hashes.Contains(c.PhoneHash)).ToDictionaryAsync(c => c.PhoneHash, ct);
+        var optedOut = (await db.OptOuts.Where(o => hashes.Contains(o.PhoneHash)).Select(o => o.PhoneHash).ToListAsync(ct)).ToHashSet();
+        var emailHashes = parsed.Select(p => verification.EmailHash(Pick(p.row.Fields, EmailKeys))).OfType<string>().Distinct().ToList();
+        var emailOwners = await db.Contacts.Where(c => c.EmailHash != null && emailHashes.Contains(c.EmailHash)).ToDictionaryAsync(c => c.EmailHash!, c => c.PhoneHash, ct);
         var existingMembers = group is null
             ? new HashSet<Guid>()
             : (await db.GroupMembers.Where(m => m.GroupId == group.Id).Select(m => m.ContactId).ToListAsync(ct)).ToHashSet();
 
-        foreach (var (row, phone, hash) in parsed)
+        foreach (var (row, phone, hash, originalPhone) in parsed)
         {
             var f = row.Fields;
-            var name = Pick(f, NameKeys) ?? string.Join(' ', new[] { Pick(f, FirstNameKeys), Pick(f, LastNameKeys) }.Where(s => !string.IsNullOrWhiteSpace(s)));
-            var consentCell = Pick(f, ConsentKeys);
-            var consent = options.ConsentGiven || IsTruthy(consentCell);
-            var tags = (Pick(f, TagKeys) ?? "").Split([',', ';', ':'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(t => !t.StartsWith('*')).Concat(options.Tags ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            var known = NameKeys.Concat(FirstNameKeys).Concat(LastNameKeys).Concat(PhoneKeys).Concat(EmailKeys).Concat(CityKeys).Concat(TagKeys).Concat(ConsentKeys).ToHashSet();
-            var attributes = f.Where(kv => !known.Contains(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
-                .ToDictionary(kv => ToPlaceholderKey(kv.Key), kv => kv.Value.Trim(), StringComparer.OrdinalIgnoreCase);
+            var email = Pick(f, EmailKeys);
+            var emailHash = verification.EmailHash(email);
+            if (emailHash is not null && emailOwners.TryGetValue(emailHash, out var owner) && owner != hash)
+            {
+                skipped++;
+                errors.Add($"Line {row.Line}: duplicate, another contact already has this email address");
+                continue;
+            }
 
-            if (!existing.TryGetValue(hash, out var contact))
+            var isNew = !existing.TryGetValue(hash, out var contact);
+            if (contact is null)
             {
                 contact = new Contact { Phone = phone, PhoneHash = hash };
                 db.Contacts.Add(contact);
@@ -108,30 +140,114 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
                 AddMember(group, contact, existingMembers);
                 continue;
             }
-            else
-            {
-                updated++;
-            }
 
-            if (!string.IsNullOrWhiteSpace(name)) contact.Name = name.Trim();
+            var before = isNew ? null : Snapshot(contact);
+            var name = Pick(f, NameKeys) ?? string.Join(' ', new[] { Pick(f, FirstNameKeys), Pick(f, LastNameKeys) }.Where(s => !string.IsNullOrWhiteSpace(s)));
+            if (!string.IsNullOrWhiteSpace(name)) contact.Name = name.Length > 200 ? name[..200] : name;
             if (string.IsNullOrWhiteSpace(contact.Name)) contact.Name = phone;
-            contact.Email = Pick(f, EmailKeys) ?? contact.Email;
-            contact.City = Pick(f, CityKeys) ?? contact.City;
-            foreach (var (k, v) in attributes) contact.Attributes[k] = v;
+            if (emailHash is not null)
+            {
+                if (contact.EmailHash is not null) emailOwners.Remove(contact.EmailHash);
+                contact.Email = email;
+                contact.EmailHash = emailHash;
+                emailOwners[emailHash] = hash;
+            }
+            ApplyProfile(contact, f);
+            foreach (var (k, v) in CustomFields(f)) contact.Attributes[k] = v;
+            if (originalPhone is not null) contact.Attributes["PhoneInFile"] = originalPhone;
+            var tags = (Pick(f, TagKeys) ?? "").Split([',', ';', ':'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(t => !t.StartsWith('*')).Concat(options.Tags ?? []).Distinct(StringComparer.OrdinalIgnoreCase);
             contact.Tags = contact.Tags.Union(tags, StringComparer.OrdinalIgnoreCase).ToList();
-            if (consent && !contact.ConsentGiven && contact.OptedOutAt is null)
+
+            if (Pick(f, OptedOutKeys) is not null && optedOut.Add(hash))
+                db.OptOuts.Add(new OptOut { PhoneHash = hash, Reason = "Opted out in uploaded file", Source = "import" });
+            if (optedOut.Contains(hash)) contact.OptedOutAt ??= DateTime.UtcNow;
+            if ((options.ConsentGiven || IsTruthy(Pick(f, ConsentKeys))) && !contact.ConsentGiven && contact.OptedOutAt is null)
             {
                 contact.ConsentGiven = true;
                 contact.ConsentSource = options.ConsentSource ?? "import";
-                contact.ConsentAt = DateTime.UtcNow;
+                contact.ConsentAt = DateTime.TryParse(Pick(f, ConsentAtKeys), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var at) ? at : DateTime.UtcNow;
             }
-            contact.UpdatedAt = DateTime.UtcNow;
             AddMember(group, contact, existingMembers);
+
+            // Uploading the same data again must not undo an admin's verification.
+            if (before is not null && before == Snapshot(contact))
+            {
+                unchanged++;
+                continue;
+            }
+            if (!isNew) updated++;
+            verification.Check(contact);
+            ContactVerificationService.SendToReview(contact);
+            contact.UpdatedAt = DateTime.UtcNow;
+            if (contact.PhoneIssue is not null) warnings.Add($"Line {row.Line}: check the phone number. {contact.PhoneIssue}");
+            if (contact.EmailIssue is not null) warnings.Add($"Line {row.Line}: check the email. {contact.EmailIssue}");
         }
 
         await db.SaveChangesAsync(ct);
-        return new ImportResult(created, updated, skipped, errors.Take(200).ToList());
+        return new ImportResult(created, updated, skipped, errors.Take(200).ToList(), unchanged, warnings.Take(200).ToList());
     }
+
+    private static void ApplyProfile(Contact c, Dictionary<string, string> f)
+    {
+        var (city, state) = ContactProfile.CleanPlace(Pick(f, CityKeys) ?? Pick(f, DistrictKeys), Pick(f, StateKeys));
+        // A new place replaces the old one as a whole, so that a city is never paired with another state.
+        if (city is not null) (c.City, c.State) = (city, state ?? (city == c.City ? c.State : null));
+        else if (state is not null && state != c.State) (c.City, c.State) = (null, state);
+
+        var classes = new[] { Pick(f, SchoolClassKeys), Pick(f, DegreeKeys) }.Select(ContactProfile.CleanClass).ToList();
+        c.SchoolClass = classes.Select(x => x.SchoolClass).FirstOrDefault(x => x is not null) ?? c.SchoolClass;
+        c.DegreeClass = classes.Select(x => x.DegreeClass).LastOrDefault(x => x is not null) ?? c.DegreeClass;
+        c.Subject = ContactProfile.CleanSubject(Pick(f, SubjectKeys), classes[1].DegreeClass) ?? c.Subject;
+        c.Pincode = Pick(f, PincodeKeys) is { Length: <= 16 } pin ? pin : c.Pincode;
+        c.Address = ContactProfile.Tidy(Pick(f, AddressKeys)) ?? c.Address;
+        c.FatherName = ContactProfile.Tidy(Pick(f, FatherKeys)) ?? c.FatherName;
+        c.DateOfBirth = ContactProfile.CleanDate(Pick(f, BirthKeys)) ?? c.DateOfBirth;
+        c.Gender = Pick(f, GenderKeys) is { Length: <= 32 } g ? g : c.Gender;
+    }
+
+    /// <summary>Every column without its own field is kept as a custom field, so nothing in the file is lost.</summary>
+    private static Dictionary<string, string> CustomFields(Dictionary<string, string> f)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        // The app's own export has all custom fields in one column: "Company=Raman Traders; Level=Senior".
+        if (f.TryGetValue("attributes", out var packed) && packed.Contains('='))
+        {
+            string? last = null;
+            foreach (var part in packed.Split("; "))
+            {
+                var i = part.IndexOf('=');
+                if (i > 0 && part[..i].All(char.IsLetterOrDigit)) result[last = part[..i]] = part[(i + 1)..].Trim();
+                else if (last is not null) result[last] += "; " + part;
+            }
+        }
+        foreach (var (k, v) in f)
+            if (!KnownKeys.Contains(k) && !string.IsNullOrWhiteSpace(v) && ToPlaceholderKey(k) is { Length: > 0 } key) result[key] = v.Trim();
+        // The district is only a custom field when the file also has a city.
+        if (Pick(f, CityKeys) is not null && Pick(f, DistrictKeys) is { } district) result["District"] = district;
+        return result;
+    }
+
+    /// <summary>Finds the mobile number in a cell such as "044-28112345 9840000001".</summary>
+    private string? FindMobile(string? raw)
+    {
+        if (raw is null) return null;
+        foreach (var separators in new[] { " ,;/|&\n", " ,;/|&\n-" })
+        {
+            var found = raw.Split(separators.ToCharArray(), StringSplitOptions.RemoveEmptyEntries)
+                .Where(p => p.Count(char.IsAsciiDigit) >= 10).Select(phones.Normalize)
+                .FirstOrDefault(p => p is not null && ContactVerificationService.PhoneIssue(p) is null);
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private static string Snapshot(Contact c) => JsonSerializer.Serialize(new
+    {
+        c.Name, c.Email, c.City, c.State, c.Pincode, c.Address, c.SchoolClass, c.DegreeClass, c.Subject, c.FatherName, c.DateOfBirth, c.Gender,
+        Attributes = c.Attributes.OrderBy(a => a.Key, StringComparer.OrdinalIgnoreCase).ToList()
+    });
 
     private void AddMember(ContactGroup? group, Contact contact, HashSet<Guid> existingMembers)
     {
@@ -150,7 +266,8 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
 
     /// <summary>"Company Name" becomes "CompanyName" so it can be used as {CompanyName}.</summary>
     private static string ToPlaceholderKey(string header) =>
-        string.Concat(CultureInfo.InvariantCulture.TextInfo.ToTitleCase(header).Where(char.IsLetterOrDigit));
+        string.Concat(string.Concat(header.Select(ch => char.IsLetterOrDigit(ch) ? ch : ' ')).Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => char.ToUpperInvariant(w[0]) + w[1..].ToLowerInvariant()));
 
     private static string NormalizeHeader(string h) => h.Trim().Trim('\uFEFF').ToLowerInvariant();
 
@@ -192,7 +309,12 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
                 if (string.IsNullOrEmpty(headers[i])) continue;
                 var cell = row.Cell(i + 1);
                 // Phone numbers stored as numbers must not be rendered in scientific notation.
-                fields[headers[i]] = cell.DataType == XLDataType.Number ? cell.GetDouble().ToString("0", CultureInfo.InvariantCulture) : cell.GetString();
+                fields[headers[i]] = cell.DataType switch
+                {
+                    XLDataType.Number => cell.GetDouble().ToString("0.######", CultureInfo.InvariantCulture),
+                    XLDataType.DateTime => cell.GetDateTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    _ => cell.GetString()
+                };
             }
             rows.Add(new ImportRow(row.RowNumber(), fields));
         }

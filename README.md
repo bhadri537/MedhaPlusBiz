@@ -111,6 +111,13 @@ sudo bash deploy/server-setup.sh whatsapp.example.com
 
 It asks for the Meta app secret (press Enter to add it later by running the script again), generates all other secrets into `.env`, adds one site to the existing Caddyfile, checks the webhook and prints the callback URL and verify token for Meta. If the other app's deployment replaces its Caddyfile, run the script again or add the site to that app's own copy.
 
+## Contact review and automatic groups
+
+- **Upload:** name, phone, email, city or district, state, pincode, address, school class, degree, subject, father's name, date of birth and gender have their own fields. Every other column is kept as a custom field, and any field can be shown with **Columns** on the Contacts page. Address, father's name and date of birth are encrypted at rest.
+- **No duplicates:** a phone number or email can belong to one contact only. Uploading a known number updates that contact.
+- **Review:** new contacts, and contacts that an upload changes, are "In review". Editing the name, phone or email does the same. An admin marks them as verified, which checks the phone and email again and records who verified them and when. A contact with an invalid phone or email can't be verified. The email check covers the format and common typing mistakes, not whether the mailbox exists.
+- **Automatic groups:** each contact goes into one group, for the most specific combination of city, class and subject that at least `Messaging:AutoGroupMinSize` contacts share (5 by default). The rest are grouped by city, then by state. They are updated after an upload, or with **Automatic groups** on the Groups page. Groups made by hand are not changed.
+
 ## Tutor recruitment
 
 The **Tutor recruitment** page sends recruitment advertisements by email and WhatsApp to a separate list of tutors. It uses the same database, encryption, templates, sign-in and opt-out list as the rest of the app. Viewing needs any role; every change needs the Admin role.
@@ -131,8 +138,8 @@ Interactive documentation is at `/swagger`. All endpoints are under `/api` and a
 
 | Area | Endpoints |
 |---|---|
-| Contacts | `GET/POST /api/contacts`, `GET/PUT/DELETE /api/contacts/{id}`, `POST /api/contacts/import` (multipart), `POST /api/contacts/{id}/opt-out` / `opt-in`, `POST /api/contacts/bulk-delete`, `GET /api/contacts/export` |
-| Groups | `GET/POST /api/groups`, `PUT/DELETE /api/groups/{id}`, `GET/POST /api/groups/{id}/members`, `POST /api/groups/{id}/members/remove`, `POST /api/groups/{id}/send`, `POST /api/groups/{id}/invite`, `POST /api/groups/{id}/invite-link` |
+| Contacts | `GET/POST /api/contacts`, `GET/PUT/DELETE /api/contacts/{id}`, `POST /api/contacts/import` (multipart), `GET /api/contacts/fields`, `POST /api/contacts/verify` / `return-to-review` (Admin), `POST /api/contacts/{id}/opt-out` / `opt-in`, `POST /api/contacts/bulk-delete`, `GET /api/contacts/export` |
+| Groups | `GET/POST /api/groups`, `GET/POST /api/groups/automatic` (preview / apply), `PUT/DELETE /api/groups/{id}`, `GET/POST /api/groups/{id}/members`, `POST /api/groups/{id}/members/remove`, `POST /api/groups/{id}/send`, `POST /api/groups/{id}/invite`, `POST /api/groups/{id}/invite-link` |
 | Templates | `GET/POST /api/templates`, `PUT/DELETE /api/templates/{id}`, `POST /api/templates/render` |
 | Individual messages | `POST /api/messages/send`, `GET /api/messages` (history + status filters), `GET /api/messages/{id}`, `GET /api/messages/manual-queue`, `POST /api/messages/{id}/manual-confirm`, `POST /api/messages/retry-failed` |
 | Bulk / group campaigns | `POST /api/campaigns` (`?autoApprove=true` to skip the review step), `GET /api/campaigns/{id}/messages` (preview), `POST /api/campaigns/{id}/approve`, `/cancel`, `/retry-failed`, `GET /api/campaigns/{id}/report?format=csv|json` |

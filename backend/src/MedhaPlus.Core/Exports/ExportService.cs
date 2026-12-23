@@ -20,7 +20,9 @@ public record OutboundMessageRow(Guid Id, string? Campaign, string RecipientName
 
 public record InboundMessageRow(Guid Id, string From, string? FromName, string? Body, string MessageType, string Provider, DateTime ReceivedAt);
 
-public record ContactRow(Guid Id, string Name, string Phone, string? Email, string? City, List<string> Tags, bool ConsentGiven, DateTime? ConsentAt, DateTime? OptedOutAt, Dictionary<string, string> Attributes);
+public record ContactRow(Guid Id, string Name, string Phone, string? Email, string? City, string? State, string? Pincode, string? Address,
+    string? SchoolClass, string? DegreeClass, string? Subject, string? FatherName, string? DateOfBirth, string? Gender, ContactStatus Status, DateTime? VerifiedAt, string? VerifiedBy,
+    string? PhoneIssue, string? EmailIssue, List<string> Tags, bool ConsentGiven, DateTime? ConsentAt, DateTime? OptedOutAt, Dictionary<string, string> Attributes);
 
 public record ExportFile(byte[] Content, string ContentType, string FileName);
 
@@ -130,7 +132,8 @@ public class ExportService(AppDbContext db, ChannelService channels, IOptions<St
     private async Task<IReadOnlyList<object>> ContactRowsAsync(ExportRequest r, CancellationToken ct)
     {
         var list = await db.Contacts.AsNoTracking().OrderBy(c => c.Name).ToListAsync(ct);
-        return list.Select(c => (object)new ContactRow(c.Id, c.Name, c.Phone, c.Email, c.City, c.Tags, c.ConsentGiven, c.ConsentAt, c.OptedOutAt, c.Attributes)).ToList();
+        return list.Select(c => (object)new ContactRow(c.Id, c.Name, c.Phone, c.Email, c.City, c.State, c.Pincode, c.Address, c.SchoolClass, c.DegreeClass,
+            c.Subject, c.FatherName, c.DateOfBirth, c.Gender, c.Status, c.VerifiedAt, c.VerifiedBy, c.PhoneIssue, c.EmailIssue, c.Tags, c.ConsentGiven, c.ConsentAt, c.OptedOutAt, c.Attributes)).ToList();
     }
 
     private static string Sanitize(string s) => string.Concat(s.Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '-')).Trim('-').ToLowerInvariant();

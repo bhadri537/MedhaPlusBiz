@@ -35,6 +35,13 @@ public enum GroupType
     WhatsAppGroup
 }
 
+public enum ContactStatus
+{
+    /// <summary>Uploaded or changed, and not yet checked by an admin.</summary>
+    InReview,
+    Verified
+}
+
 public enum InviteStatus { None, Invited, Joined, Declined }
 
 public enum DeliveryStatus { Pending, Delivered, Failed }
@@ -84,7 +91,31 @@ public class Contact
     public string PhoneHash { get; set; } = "";
     /// <summary>Encrypted at rest.</summary>
     public string? Email { get; set; }
+    /// <summary>Keyed hash of the email address, so that two contacts cannot share one.</summary>
+    public string? EmailHash { get; set; }
     public string? City { get; set; }
+    public string? State { get; set; }
+    public string? Pincode { get; set; }
+    /// <summary>Encrypted at rest.</summary>
+    public string? Address { get; set; }
+    /// <summary>"Class 1" to "Class 12".</summary>
+    public string? SchoolClass { get; set; }
+    /// <summary>Degree or course, e.g. B.Com.</summary>
+    public string? DegreeClass { get; set; }
+    public string? Subject { get; set; }
+    /// <summary>Encrypted at rest.</summary>
+    public string? FatherName { get; set; }
+    /// <summary>yyyy-MM-dd. Encrypted at rest.</summary>
+    public string? DateOfBirth { get; set; }
+    public string? Gender { get; set; }
+    public ContactStatus Status { get; set; } = ContactStatus.InReview;
+    public DateTime? VerifiedAt { get; set; }
+    public string? VerifiedBy { get; set; }
+    /// <summary>Null when the phone number passed the last check.</summary>
+    public string? PhoneIssue { get; set; }
+    public string? EmailIssue { get; set; }
+    /// <summary>When the phone number and email were last checked.</summary>
+    public DateTime? CheckedAt { get; set; }
     public Dictionary<string, string> Attributes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> Tags { get; set; } = [];
     public bool ConsentGiven { get; set; }
@@ -106,6 +137,8 @@ public class ContactGroup
     public string? ExternalGroupId { get; set; }
     public string? InviteLink { get; set; }
     public bool JoinApprovalRequired { get; set; }
+    /// <summary>Set on groups that the app creates from city, class and subject. Null for groups that people create.</summary>
+    public string? AutoRule { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public List<GroupMember> Members { get; set; } = [];
 }
