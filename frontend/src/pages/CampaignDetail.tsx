@@ -43,6 +43,8 @@ export default function CampaignDetailPage() {
   const s = c.stats!
   const eligible = s.pending
   const byEmail = c.provider === 'email'
+  // Click-to-chat sends nothing by itself, so approving it needs no extra question.
+  const byHand = c.provider === 'deeplink'
 
   return (
     <>
@@ -91,7 +93,7 @@ export default function CampaignDetailPage() {
               <button
                 className="btn btn-primary"
                 disabled={eligible === 0 || action.busy}
-                onClick={() => act('approve', `Approve and send ${byEmail ? `the email to ${eligible} people` : `${eligible} messages`}${c.scheduledAt ? ` starting ${fmtDate(c.scheduledAt)}` : ''}?`)}
+                onClick={() => act('approve', byHand ? undefined : `Approve and send ${byEmail ? `the email to ${eligible} people` : `${eligible} messages`}${c.scheduledAt ? ` starting ${fmtDate(c.scheduledAt)}` : ''}?`)}
               >
                 Approve and send {eligible}
               </button>
