@@ -48,6 +48,10 @@ public static partial class TemplateRenderer
         values["Name"] = name;
         values["FirstName"] = name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
         values["City"] = c.City;
+        values["State"] = c.State;
+        values["SchoolClass"] = c.SchoolClass;
+        values["DegreeClass"] = c.DegreeClass;
+        values["Subject"] = c.Subject;
         values["Email"] = c.Email;
         values["Phone"] = c.Phone;
         if (overrides is not null) foreach (var (k, v) in overrides) values[k] = v;
