@@ -19,14 +19,14 @@ public record ImportResult(int Created, int Updated, int Skipped, List<string> E
 /// <summary>Imports contacts from CSV, Excel (.xlsx) or vCard (.vcf, exported from a phone's address book).</summary>
 public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHasher hasher)
 {
-    private static readonly string[] NameKeys = ["name", "full name", "fullname", "contact name", "display name"];
-    private static readonly string[] FirstNameKeys = ["first name", "firstname", "given name"];
-    private static readonly string[] LastNameKeys = ["last name", "lastname", "surname", "family name"];
-    private static readonly string[] PhoneKeys = ["phone", "mobile", "phone number", "mobile number", "whatsapp", "whatsapp number", "number", "phone 1 - value", "mobile phone", "contact number"];
-    private static readonly string[] EmailKeys = ["email", "e-mail", "email address", "e-mail 1 - value", "mail"];
-    private static readonly string[] CityKeys = ["city", "town", "location"];
+    internal static readonly string[] NameKeys = ["name", "full name", "fullname", "contact name", "display name"];
+    internal static readonly string[] FirstNameKeys = ["first name", "firstname", "given name"];
+    internal static readonly string[] LastNameKeys = ["last name", "lastname", "surname", "family name"];
+    internal static readonly string[] PhoneKeys = ["phone", "mobile", "phone number", "mobile number", "whatsapp", "whatsapp number", "number", "phone 1 - value", "mobile phone", "contact number"];
+    internal static readonly string[] EmailKeys = ["email", "e-mail", "email address", "e-mail 1 - value", "mail"];
+    internal static readonly string[] CityKeys = ["city", "town", "location"];
     private static readonly string[] TagKeys = ["tags", "labels", "group membership"];
-    private static readonly string[] ConsentKeys = ["consent", "opted in", "optin", "opt-in"];
+    internal static readonly string[] ConsentKeys = ["consent", "opted in", "optin", "opt-in"];
 
     public static IReadOnlyList<ImportRow> Parse(Stream stream, string fileName)
     {
@@ -139,14 +139,14 @@ public class ContactImportService(AppDbContext db, IPhoneNormalizer phones, IHas
         db.GroupMembers.Add(new GroupMember { GroupId = group.Id, ContactId = contact.Id });
     }
 
-    private static string? Pick(Dictionary<string, string> fields, string[] keys)
+    internal static string? Pick(Dictionary<string, string> fields, string[] keys)
     {
         foreach (var k in keys)
             if (fields.TryGetValue(k, out var v) && !string.IsNullOrWhiteSpace(v)) return v.Trim();
         return null;
     }
 
-    private static bool IsTruthy(string? v) => v is not null && new[] { "yes", "y", "true", "1", "opted in", "optin" }.Contains(v.Trim().ToLowerInvariant());
+    internal static bool IsTruthy(string? v) => v is not null && new[] { "yes", "y", "true", "1", "opted in", "optin" }.Contains(v.Trim().ToLowerInvariant());
 
     /// <summary>"Company Name" becomes "CompanyName" so it can be used as {CompanyName}.</summary>
     private static string ToPlaceholderKey(string header) =>

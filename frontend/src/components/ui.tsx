@@ -110,9 +110,11 @@ const statusTone: Record<string, string> = {
   Pending: 'neutral', Queued: 'info', Sending: 'info', Sent: 'info', Delivered: 'good', Read: 'good',
   Failed: 'bad', Skipped: 'warn', AwaitingManualSend: 'warn', Cancelled: 'neutral',
   Draft: 'neutral', Approved: 'info', Running: 'info', Completed: 'good',
+  LinkOpened: 'warn', Bounced: 'bad', Invalid: 'bad',
+  New: 'neutral', Contacted: 'info', Interested: 'good', Interviewing: 'info', Onboarded: 'good', NotInterested: 'neutral',
   Joined: 'good', Invited: 'info', None: 'neutral', Declined: 'bad',
 }
-const statusLabel: Record<string, string> = { AwaitingManualSend: 'Awaiting manual send' }
+const statusLabel: Record<string, string> = { AwaitingManualSend: 'Awaiting manual send', LinkOpened: 'Link opened', NotInterested: 'Not interested' }
 
 export function StatusBadge({ status }: { status: MessageStatus | string }) {
   return <span className={`badge badge-${statusTone[status] ?? 'neutral'}`}>{statusLabel[status] ?? status}</span>

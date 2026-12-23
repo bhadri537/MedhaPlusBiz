@@ -6,6 +6,7 @@ using MedhaPlus.Core.Data;
 using MedhaPlus.Core.Exports;
 using MedhaPlus.Core.Messaging;
 using MedhaPlus.Core.Providers;
+using MedhaPlus.Core.Recruitment;
 using MedhaPlus.Core.Security;
 using MedhaPlus.Core.Webhooks;
 using Microsoft.EntityFrameworkCore;
@@ -22,6 +23,7 @@ public static class ServiceCollectionExtensions
         services.Configure<MessagingOptions>(config.GetSection(MessagingOptions.Section));
         services.Configure<MetaOptions>(config.GetSection(MetaOptions.Section));
         services.Configure<SimulatorOptions>(config.GetSection(SimulatorOptions.Section));
+        services.Configure<EmailOptions>(config.GetSection(EmailOptions.Section));
         services.Configure<StorageOptions>(config.GetSection(StorageOptions.Section));
         services.Configure<ChannelOptions>(o =>
         {
@@ -58,6 +60,11 @@ public static class ServiceCollectionExtensions
         services.AddScoped<DashboardService>();
         services.AddScoped<WebhookService>();
         services.AddScoped<DataSeeder>();
+        services.AddSingleton<IEmailSender, SmtpEmailSender>();
+        services.AddSingleton<RecruitmentLinks>();
+        services.AddScoped<RecruitmentContactService>();
+        services.AddScoped<RecruitmentMessagingService>();
+        services.AddSingleton<RecruitmentEmailDispatcher>();
 
         services.AddSingleton<ApiUsageTracker>();
         services.AddSingleton<MessageDispatcher>();
@@ -66,6 +73,7 @@ public static class ServiceCollectionExtensions
             services.AddHostedService(sp => sp.GetRequiredService<ApiUsageTracker>());
             services.AddHostedService(sp => sp.GetRequiredService<MessageDispatcher>());
             services.AddHostedService<WebhookDispatcher>();
+            services.AddHostedService(sp => sp.GetRequiredService<RecruitmentEmailDispatcher>());
             services.AddHostedService<ExportScheduler>();
         }
         return services;
