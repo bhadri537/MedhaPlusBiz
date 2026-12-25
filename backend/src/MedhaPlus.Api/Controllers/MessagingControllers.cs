@@ -168,6 +168,12 @@ public class MessagesController(AppDbContext db, MessagingService messaging) : C
         return new PagedResult<InboundDto>(items.Select(InboundDto.Map).ToList(), total, page, pageSize);
     }
 
+    /// <summary>Earlier WhatsApp messages to forward: sent, received, or from an imported channel. Send the chosen text and file with POST /api/campaigns.</summary>
+    [HttpGet("forwardable")]
+    public Task<PagedResult<ForwardableMessage>> Forwardable([FromServices] ForwardService forward, [FromQuery] ForwardSource source = ForwardSource.Sent,
+        [FromQuery] string? search = null, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default) =>
+        forward.SearchAsync(source, search, page, pageSize, ct);
+
     /// <summary>Export sent or incoming messages as JSON or CSV.</summary>
     [HttpGet("export")]
     public async Task<FileContentResult> Export([FromQuery] string direction = "outbound", [FromQuery] string format = "csv", [FromQuery] DateTime? from = null,

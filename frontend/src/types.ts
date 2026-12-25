@@ -196,6 +196,24 @@ export interface Message {
   mailBatch?: number | null
 }
 
+export type ForwardSource = 'Sent' | 'Received' | 'Channel'
+
+/** An earlier WhatsApp message that can be sent again. */
+export interface ForwardableMessage {
+  id: string
+  from: string
+  date: string
+  body: string
+  mediaUrl?: string | null
+  mediaType?: string | null
+  /** Set when the message used a template approved by Meta. */
+  templateId?: string | null
+  /** Set when the text was written for one person. */
+  personName?: string | null
+  /** Kind of file that can't be sent again, because it is not stored. */
+  missingMedia?: string | null
+}
+
 export interface Inbound {
   id: string
   from: string

@@ -53,6 +53,7 @@ public static class ServiceCollectionExtensions
 
         services.AddScoped<ApiKeyService>();
         services.AddScoped<MessagingService>();
+        services.AddScoped<ForwardService>();
         services.AddScoped<EmailCampaignService>();
         services.AddScoped<ContactImportService>();
         services.AddScoped<ContactVerificationService>();

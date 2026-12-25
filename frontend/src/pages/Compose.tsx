@@ -2,12 +2,13 @@ import { Suspense, lazy, useEffect, useRef, useState, type FormEvent } from 'rea
 import { useLocation, useNavigate } from 'react-router-dom'
 import { api, qs } from '../api'
 import { parseAddresses, prepareImage, type TypedAddress } from '../components/emailText'
-import { ErrorBanner, Field, Notice, PageHeader, useAction, useLoad } from '../components/ui'
+import { ForwardPicker } from '../components/ForwardPicker'
+import { ErrorBanner, Field, Notice, PageHeader, fmtDate, useAction, useLoad } from '../components/ui'
 import { parsePhones, type TypedPhone } from '../components/phones'
 import { isPicture } from '../components/picture'
 import { whatsAppToHtml } from '../components/whatsappFormat'
 import { WhatsAppText } from '../components/whatsappText'
-import type { Campaign, Contact, EmailStatus, Group, GroupMember, MailField, Paged, Provider, Template } from '../types'
+import type { Campaign, Contact, EmailStatus, ForwardableMessage, Group, GroupMember, MailField, Paged, Provider, Template } from '../types'
 import { ContactForm } from './Contacts'
 import { ContactPicker, CreateGroup, EditGroup } from './Groups'
 import { PLACEHOLDER_HELP } from './Templates'
@@ -90,6 +91,8 @@ export default function ComposePage() {
   const [batchSize, setBatchSize] = useState(25)
   const [delay, setDelay] = useState(60)
   const [scheduledAt, setScheduledAt] = useState('')
+  const [choosingForward, setChoosingForward] = useState(false)
+  const [forwarded, setForwarded] = useState<ForwardableMessage | null>(null)
   const [preview, setPreview] = useState<{ text: string; missing: string[]; who: string } | null>(null)
   const addressBox = useRef<HTMLInputElement>(null)
   const action = useAction()
@@ -187,6 +190,7 @@ export default function ComposePage() {
     setAddressText('')
     setAddressError(null)
     setTemplateId('')
+    setForwarded(null)
     const hidden = next === 'Email' ? 'Phone' : 'Mail'
     setGroupIds(groupIds.filter((id) => allGroups.data?.find((g) => g.id === id)?.channel !== hidden))
   }
@@ -196,6 +200,19 @@ export default function ComposePage() {
     const ids = new Set(members.data?.[groupId]?.map((m) => m.contactId))
     setPersonFields(Object.fromEntries(Object.entries(personFields).filter(([id]) => !ids.has(id))))
   }
+
+  // WhatsApp has no forward function for apps, so the content of the old message becomes the new message.
+  const forward = (m: ForwardableMessage) => {
+    setForwarded(m)
+    setChoosingForward(false)
+    setBody(m.body)
+    setBodyVersion((v) => v + 1)
+    setTemplateId(m.templateId ?? '')
+    setMediaUrl(m.mediaUrl ?? '')
+    setMediaType(m.mediaType ?? '')
+  }
+  const forwardedName = forwarded?.personName?.split(' ').find((w) => w.length > 1)
+  const namesPerson = !!forwardedName && body.toLowerCase().includes(forwardedName.toLowerCase())
 
   // Live preview for the first recipient we know about.
   useEffect(() => {
@@ -423,6 +440,29 @@ export default function ComposePage() {
 
         <section className="card">
           <h3>3. Message</h3>
+          {!byEmail && (
+            <div className="field">
+              <div className="inline">
+                <button type="button" className="btn" onClick={() => setChoosingForward(true)}>
+                  Forward a message
+                </button>
+                <span className="muted small">Choose an earlier WhatsApp message to send to the selected groups and people.</span>
+              </div>
+            </div>
+          )}
+          {!byEmail && forwarded && (
+            <Notice>
+              <span>
+                Forwarding the message from {forwarded.from}, {fmtDate(forwarded.date)}. It is sent as a new message, without WhatsApp's "Forwarded" label. You can still change it below.
+              </span>
+              {forwarded.missingMedia && <span>The {forwarded.missingMedia} of that message is not stored here. Add it below if you need it.</span>}
+            </Notice>
+          )}
+          {!byEmail && namesPerson && (
+            <Notice kind="warn">
+              This message was written for {forwarded?.personName}, and everyone will get the same text. Replace the name, for example with {'{FirstName}'}.
+            </Notice>
+          )}
           <div className="form-row">
             <Field label="Campaign name">
               <input value={name} onChange={(e) => setName(e.target.value)} required />
@@ -432,6 +472,7 @@ export default function ComposePage() {
                 value={templateId}
                 onChange={(e) => {
                   setTemplateId(e.target.value)
+                  setForwarded(null)
                   const t = templates.data?.find((x) => x.id === e.target.value)
                   if (t) {
                     if (byEmail) startEmail(whatsAppToHtml(t.body), t.body)
@@ -595,6 +636,7 @@ export default function ComposePage() {
         />
       )}
       {editingGroup && editingGroup !== 'new' && <EditGroup key={editingGroup.id} group={editingGroup} onClose={() => setEditingGroup(null)} onChanged={reloadPeople} />}
+      {choosingForward && <ForwardPicker replaces={!!body.trim() || !!mediaUrl} onClose={() => setChoosingForward(false)} onPick={forward} />}
       {picking && (
         <ContactPicker
           exclude={new Set(contactIds)}

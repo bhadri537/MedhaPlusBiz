@@ -228,6 +228,11 @@ td.wrap { max-width: 220px; min-width: 84px; overflow-wrap: break-word; }
 .picker { max-height: 360px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
 .picker-row { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--border); cursor: pointer; }
 .picker-row:hover { background: var(--bg); }
+.forward-row { align-items: flex-start; }
+.forward-row input { flex: none; width: auto; margin-top: 3px; }
+.forward-row img { flex: none; width: 56px; height: 56px; object-fit: cover; border-radius: 6px; }
+.forward-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.forward-body { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 7.5em; overflow-y: auto; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; overflow-x: auto; }
 .tabs button { border: none; background: none; padding: 8px 14px; cursor: pointer; font: inherit; color: var(--text-2); border-bottom: 2px solid transparent; white-space: nowrap; }
 .tabs button.active { color: var(--brand-strong); border-bottom-color: var(--brand); font-weight: 600; }

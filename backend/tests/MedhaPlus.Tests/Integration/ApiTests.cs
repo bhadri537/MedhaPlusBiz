@@ -215,6 +215,65 @@ public class ApiTests(ApiFactory factory)
     }
 
     [Fact]
+    public async Task Earlier_messages_can_be_forwarded_to_a_group()
+    {
+        var c = await factory.AdminClientAsync();
+        var tag = Guid.NewGuid().ToString("N");
+        async Task<JsonElement> Forwardable(string source, string search) =>
+            await Read<JsonElement>(await c.GetAsync($"/api/messages/forwardable?source={source}&search={Uri.EscapeDataString(search)}"));
+
+        // A campaign is one entry with its placeholders. A draft was not sent, so it is not listed.
+        var people = new[] { new { phone = UniquePhone(), name = "Asha" }, new { phone = UniquePhone(), name = "Bala" } };
+        object Campaign(string name) => new { name, body = $"Hi {{Name}} {tag}", mediaUrl = "/media/a.png", mediaType = "image/png", provider = "simulator", extraPhones = people };
+        await Read<JsonElement>(await c.PostAsJsonAsync("/api/campaigns?autoApprove=true", Campaign("Sent one")));
+        await Read<JsonElement>(await c.PostAsJsonAsync("/api/campaigns", Campaign("Only a draft")));
+        var single = await CreateContact(c, "Single Person");
+        await Read<JsonElement>(await c.PostAsJsonAsync("/api/messages/send", new { contactId = single.GetProperty("id").GetGuid(), body = $"Use {{{{Name}}}} {tag}", provider = "simulator" }));
+
+        var sent = await Forwardable("Sent", tag);
+        Assert.Equal(2, sent.GetProperty("total").GetInt32());
+        // Newest first.
+        var direct = sent.GetProperty("items")[0];
+        Assert.Equal("Single Person", direct.GetProperty("personName").GetString());
+        Assert.Equal($"Use {{{{Name}}}} {tag}", direct.GetProperty("body").GetString());
+        var campaign = sent.GetProperty("items")[1];
+        Assert.Equal("Sent one", campaign.GetProperty("from").GetString());
+        Assert.Equal($"Hi {{Name}} {tag}", campaign.GetProperty("body").GetString());
+        Assert.Equal("/media/a.png", campaign.GetProperty("mediaUrl").GetString());
+
+        await factory.WithDbAsync(async db =>
+        {
+            db.InboundMessages.Add(new InboundMessage { From = UniquePhone(), FromName = "Parent", Body = $"Set {{Name}} {tag}", MediaId = "m1", MessageType = "image" });
+            var channel = new WhatsAppChannel { Name = $"News {tag}" };
+            db.ChannelMessages.Add(new ChannelMessage { Channel = channel, Text = "Exam dates", PostedAt = DateTime.UtcNow, ContentHash = tag });
+            return await db.SaveChangesAsync();
+        });
+        var received = (await Forwardable("Received", tag)).GetProperty("items")[0];
+        Assert.Equal("image", received.GetProperty("missingMedia").GetString());
+        Assert.Equal("Exam dates", (await Forwardable("Channel", tag)).GetProperty("items")[0].GetProperty("body").GetString());
+
+        // Forwarded to a group, the received text arrives exactly as it was written.
+        var group = await Read<JsonElement>(await c.PostAsJsonAsync("/api/groups", new { name = $"Forward {tag}" }));
+        var groupId = group.GetProperty("id").GetGuid();
+        await Read<JsonElement>(await c.PostAsJsonAsync($"/api/groups/{groupId}/members", new { ids = new[] { single.GetProperty("id").GetGuid() } }));
+        var made = await Read<JsonElement>(await c.PostAsJsonAsync("/api/campaigns", new { name = "Forward", body = received.GetProperty("body").GetString(), provider = "simulator", groupIds = new[] { groupId } }));
+        var message = (await Read<JsonElement>(await c.GetAsync($"/api/campaigns/{made.GetProperty("id").GetString()}/messages"))).GetProperty("items")[0];
+        Assert.Equal(($"Set {{Name}} {tag}", "Pending"), (message.GetProperty("body").GetString(), message.GetProperty("status").GetString()));
+    }
+
+    [Fact]
+    public async Task Forwarding_a_message_from_an_approved_template_keeps_the_template()
+    {
+        var c = await factory.AdminClientAsync();
+        var tag = Guid.NewGuid().ToString("N");
+        var template = await Read<JsonElement>(await c.PostAsJsonAsync("/api/templates", new { name = tag, body = $"Hello {{Name}} {tag}", providerTemplateName = $"t_{tag}", providerTemplateParams = new[] { "Name" }, language = "en" }));
+        await Read<JsonElement>(await c.PostAsJsonAsync("/api/messages/send", new { contactId = (await CreateContact(c, "Asha")).GetProperty("id").GetGuid(), templateId = template.GetProperty("id").GetGuid(), provider = "simulator" }));
+        var item = (await Read<JsonElement>(await c.GetAsync($"/api/messages/forwardable?search={tag}"))).GetProperty("items")[0];
+        Assert.Equal(template.GetProperty("id").GetGuid(), item.GetProperty("templateId").GetGuid());
+        Assert.Equal($"Hello {{Name}} {tag}", item.GetProperty("body").GetString());
+    }
+
+    [Fact]
     public async Task Unknown_phone_without_consent_is_skipped()
     {
         var c = await factory.AdminClientAsync();
