@@ -32,6 +32,9 @@ public static partial class TemplateRenderer
         return new RenderResult(CollapseSpaces(text), missing);
     }
 
+    /// <summary>Doubles the braces, so that Render gives back exactly this text.</summary>
+    public static string Escape(string text) => text.Replace("{", "{{").Replace("}", "}}");
+
     public static IReadOnlyList<string> ExtractVariables(string template) =>
         PlaceholderRegex().Matches(template ?? "")
             .Where(m => m.Groups["key"].Success && m.Groups["key"].Value.Length > 0)

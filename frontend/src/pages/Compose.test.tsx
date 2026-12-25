@@ -63,6 +63,50 @@ describe('ComposePage by WhatsApp', () => {
   })
 })
 
+describe('ComposePage forwarding', () => {
+  const old = { id: 'm1', from: 'Admissions', date: '2026-12-20T10:00:00Z', body: 'Hi {FirstName}, *classes* start Monday', mediaUrl: '/media/a.png', mediaType: 'image/png' }
+  const withMessages = (items: object[]) => {
+    const other = vi.mocked(api.get).getMockImplementation()!
+    vi.mocked(api.get).mockImplementation((url: string) => (url.startsWith('/api/messages/forwardable') ? Promise.resolve({ items, total: items.length, page: 1, pageSize: 20 }) : other(url)) as never)
+  }
+
+  it('sends the chosen message with its picture to the selected group', async () => {
+    withMessages([old])
+    show({ groupIds: ['g2'] })
+    fireEvent.click(await screen.findByRole('button', { name: 'Forward a message' }))
+    const go = screen.getByRole('button', { name: 'Forward this message' })
+    expect(go).toBeDisabled()
+    fireEvent.click(await screen.findByRole('radio', { name: /Admissions/ }))
+    fireEvent.click(go)
+    expect(await screen.findByLabelText('Message text')).toHaveValue(old.body)
+    expect(screen.getByText(/Forwarding the message from Admissions/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Create draft and preview' }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/api/campaigns', expect.objectContaining({ groupIds: ['g2'], body: old.body, mediaUrl: '/media/a.png', mediaType: 'image/png', templateId: null })))
+  })
+
+  it('warns when the text names the person it was written for, until the name is replaced', async () => {
+    withMessages([{ ...old, from: 'Ravi Kumar', personName: 'Ravi Kumar', body: 'Hi Ravi', mediaUrl: null }])
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Forward a message' }))
+    fireEvent.click(await screen.findByRole('radio', { name: /Ravi/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Forward this message' }))
+    expect(await screen.findByText(/was written for Ravi Kumar/)).toBeInTheDocument()
+    await screen.findByLabelText('Message text')
+    typeMessage('Hi {FirstName}')
+    expect(screen.queryByText(/was written for Ravi Kumar/)).not.toBeInTheDocument()
+  })
+
+  it('does not offer a received picture that is not stored', async () => {
+    withMessages([{ ...old, body: '', mediaUrl: null, missingMedia: 'image' }])
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Forward a message' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Received' }))
+    expect(await screen.findByRole('radio', { name: /Admissions/ })).toBeDisabled()
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('source=Received'))
+  })
+})
+
 describe('ComposePage people list for WhatsApp', () => {
   it('lists everyone, and removes typed numbers', async () => {
     show({ groupIds: ['g2'] })
